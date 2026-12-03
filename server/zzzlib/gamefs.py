@@ -12,6 +12,7 @@ Persistent/res_version_persist 和 audio_version_persist 是当前版本的完�
 from __future__ import annotations
 
 import configparser
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +34,17 @@ class GameFile:
 
     def abs_path(self, data_dir: Path) -> Path:
         return data_dir / self.location / self.key
+
+
+def quick_hash(path: Path, size: int) -> str:
+    """清单里没有的文件：用大小 + 头尾各 64KB 的哈希做指纹（不依赖修改时间，搬家/复制后不变）。"""
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        h.update(f.read(65536))
+        if size > 131072:
+            f.seek(size - 65536)
+            h.update(f.read(65536))
+    return f"qh:{size}:{h.hexdigest()[:16]}"
 
 
 def find_data_dir(game_dir: str | Path) -> Path | None:
@@ -110,6 +122,6 @@ def list_game_files(data_dir: Path, kind: str) -> list[GameFile]:
             except OSError:
                 continue
             m = manifest.get(key) if manifest else None
-            fp = f"md5:{m['md5']}:{m.get('fileSize', st.st_size)}" if m and m.get("md5") else f"st:{st.st_size}:{int(st.st_mtime)}"
+            fp = f"md5:{m['md5']}:{m.get('fileSize', st.st_size)}" if m and m.get("md5") else quick_hash(p, st.st_size)
             found[key] = GameFile(key, kind, root, st.st_size, fp)
     return sorted(found.values(), key=lambda g: g.key)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import shutil
+import ssl
 import subprocess
 import urllib.request
 import zipfile
@@ -29,9 +30,25 @@ TOOLS = {
 }
 
 
+def _ssl_context() -> ssl.SSLContext:
+    """使用操作系统的证书库（Windows 证书存储），兼容公司网络、代理或杀毒软件自带的证书。"""
+    try:
+        import truststore
+
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except Exception:  # noqa: BLE001
+        return ssl.create_default_context()
+
+
 def _download(job: Job, url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "zzz-asset-library"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    try:
+        r = urllib.request.urlopen(req, timeout=60, context=_ssl_context())
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(
+            f"下载失败：{e}。可以用浏览器手动下载 {url}，解压到程序目录的 tools 文件夹，再在设置里填写可执行文件路径。"
+        ) from e
+    with r:
         total = int(r.headers.get("Content-Length") or 0)
         job.total = total
         buf = io.BytesIO()
