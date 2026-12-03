@@ -4,13 +4,23 @@
       <div v-if="a.kind === 'image'" class="preview checker" :class="{ zoom }" @click="zoom = !zoom">
         <img :src="`/api/assets/${a.id}/file`" :alt="a.name" />
       </div>
-      <div v-else-if="a.kind === 'video'" class="video-box">
-        <div class="big">🎬</div>
-        <div>{{ a.width }} × {{ a.height }} · {{ formatDuration(a.duration) }}</div>
-        <div class="dim small">
-          游戏视频是加密的 CRI USM 格式，网页里不能直接播放。可以下载原始 .usm，用支持解密的第三方工具转换。
+      <template v-else-if="a.kind === 'video'">
+        <div v-if="a.video_playable" class="video-wrap">
+          <video
+            v-if="!videoError" :key="a.id" :src="`/api/assets/${a.id}/file`" controls preload="metadata"
+            @loadeddata="videoLoading = false" @error="onVideoError"
+          />
+          <div v-if="videoLoading && !videoError" class="dim small center">第一次打开需要解密转换，稍等几秒…</div>
+          <div v-if="videoError" class="video-box bad small">{{ videoError }}</div>
         </div>
-      </div>
+        <div v-else class="video-box">
+          <div class="big">🎬</div>
+          <div>{{ a.width }} × {{ a.height }} · {{ formatDuration(a.duration) }}</div>
+          <div class="dim small">
+            游戏视频是加密的 CRI USM 格式。到「设置」里安装 hoyo-usm 后就能在这里直接播放、导出 mp4；现在可以先下载原始 .usm。
+          </div>
+        </div>
+      </template>
       <div v-else class="audio-box">
         <n-button type="primary" round @click="emit('play', a)">
           {{ playingId === a.id ? '❚❚ 暂停' : '▶ 播放' }}
@@ -22,7 +32,12 @@
         <n-button size="small" :type="a.favorite ? 'primary' : 'default'" @click="toggleFav">
           {{ a.favorite ? '★ 已收藏' : '☆ 收藏' }}
         </n-button>
-        <n-button size="small" tag="a" :href="`/api/assets/${a.id}/file?download=true`">{{ a.kind === 'video' ? '下载原始 .usm' : '下载' }}</n-button>
+        <n-button size="small" tag="a" :href="`/api/assets/${a.id}/file?download=true`">
+          {{ a.kind === 'video' ? (a.video_playable ? '下载 mp4' : '下载原始 .usm') : '下载' }}
+        </n-button>
+        <n-button v-if="a.kind === 'video' && a.video_playable" size="small" tag="a" :href="`/api/assets/${a.id}/file?download=true&raw=true`">
+          下载原始 .usm
+        </n-button>
         <n-button size="small" @click="exportOne">导出到文件夹</n-button>
         <n-button v-if="a.kind !== 'audio'" size="small" @click="reveal">在资源管理器中显示</n-button>
       </div>
@@ -72,10 +87,24 @@ const msg = useMessage()
 const a = ref(null)
 const note = ref('')
 const zoom = ref(false)
+const videoLoading = ref(true)
+const videoError = ref('')
+async function onVideoError() {
+  // <video> 拿不到错误详情，再请求一次读出后端给的原因
+  try {
+    const r = await fetch(`/api/assets/${a.value.id}/file`)
+    const j = await r.json().catch(() => ({}))
+    videoError.value = j.detail || '浏览器无法播放这个视频'
+  } catch (e) {
+    videoError.value = e.message
+  }
+}
 const tagOptions = computed(() => (props.tags || []).map((t) => ({ label: t.name, value: t.name })))
 
 watch(() => props.id, async (id) => {
   zoom.value = false
+  videoLoading.value = true
+  videoError.value = ''
   if (id == null) return
   try {
     a.value = await api.get(`/api/assets/${id}`)
@@ -124,6 +153,9 @@ async function reveal() {
 .preview img { max-width: 100%; max-height: 420px; object-fit: contain; }
 .preview.zoom { max-height: none; overflow: auto; cursor: zoom-out; display: block; }
 .preview.zoom img { max-width: none; max-height: none; }
+.video-wrap video { width: 100%; max-height: 420px; background: #000; border-radius: 8px; }
+.center { text-align: center; padding: 6px; }
+.bad { color: #e88080; }
 .video-box { text-align: center; padding: 24px 12px; background: var(--panel-2); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
 .video-box .big { font-size: 40px; }
 .small { font-size: 12px; line-height: 1.6; }

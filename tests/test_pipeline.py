@@ -209,8 +209,18 @@ def test_api(env):
         time.sleep(0.05)
     v = c.get("/api/assets", params={"kind": "video"}).json()
     assert v["total"] == 1 and v["items"][0]["duration"] == 5.0
-    r = c.get(f"/api/assets/{v['items'][0]['id']}/file")
+    vid_id = v["items"][0]["id"]
+    r = c.get(f"/api/assets/{vid_id}/file")
     assert r.status_code == 200 and r.content[:4] == b"CRID" and "attachment" in r.headers["content-disposition"]
+    # 配置 hoyo-usm 后：播放得到 mp4，raw=true 仍可下载原始 .usm，导出为 mp4
+    c.put("/api/settings", json={"hoyo_usm": tool_path(tmp, "fake_hoyo_usm.py")})
+    assert c.get("/api/settings/check").json()["hoyo_usm"]["ok"]
+    r = c.get(f"/api/assets/{vid_id}/file")
+    assert r.status_code == 200 and b"ftyp" in r.content[:12]
+    assert c.get(f"/api/assets/{vid_id}").json()["export_name"].endswith(".mp4")
+    assert c.get(f"/api/assets/{vid_id}/file", params={"raw": True}).content[:4] == b"CRID"
+    res = c.post("/api/export/folder", json={"ids": [vid_id]}).json()
+    assert res["ok"] == 1 and (tmp / "out" / "HD/Gacha/Gacha_Test.mp4").is_file()
     st = c.get("/api/stats").json()
     assert st["counts"]["image"] == 2 and st["baseline"] == "3.4.0"
 

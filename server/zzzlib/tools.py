@@ -112,6 +112,59 @@ def check_animestudio(path: Path) -> tuple[bool, str]:
     return False, (out.strip().splitlines() or ["无法识别的输出"])[-1][:300]
 
 
+def install_hoyo_usm(job: Job):
+    """把 hoyo-usm 装进当前 Python 环境（pip 从 GitHub 安装），并写入设置。"""
+    import sys
+
+    job.set_phase("安装 hoyo-usm（pip）…")
+    r = subprocess.run(
+        [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "git+https://github.com/Furina1027/hoyo-usm"],
+        capture_output=True,
+        timeout=900,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    out = (r.stdout + r.stderr).decode("utf-8", "replace")
+    for line in out.strip().splitlines()[-6:]:
+        job.info(line)
+    if r.returncode != 0:
+        raise RuntimeError("安装失败（需要能访问 GitHub，并已安装 git）")
+    scripts = Path(sys.executable).parent
+    exe = next((p for p in (scripts / "hoyo-usm.exe", scripts / "hoyo-usm") if p.is_file()), None)
+    if not exe:
+        raise RuntimeError("安装完成但没找到 hoyo-usm 命令")
+    try:
+        rel = exe.relative_to(settings_mod.APP_ROOT).as_posix()
+    except ValueError:
+        rel = str(exe)
+    settings_mod.save({"hoyo_usm": rel})
+    job.info(f"hoyo-usm 已安装：{rel}")
+
+
+def check_hoyo_usm(cmd: list[str] | None) -> tuple[bool, str]:
+    if not cmd:
+        return False, "未配置（不影响图片和音频，只是视频不能在网页里播放）"
+    try:
+        r = subprocess.run(
+            [*cmd, "--help"], capture_output=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, f"无法运行：{e}"
+    out = (r.stdout + r.stderr).decode("utf-8", "replace")
+    return ("export" in out, "可用" if "export" in out else out.strip()[-300:])
+
+
+def check_ffmpeg(path: Path) -> tuple[bool, str]:
+    if not path.is_file():
+        return False, "文件不存在"
+    try:
+        r = subprocess.run([str(path), "-version"], capture_output=True, timeout=30,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, f"无法运行：{e}"
+    first = (r.stdout or b"").decode("utf-8", "replace").splitlines()[:1]
+    return (r.returncode == 0, first[0][:80] if first else "无法识别")
+
+
 def check_vgmstream(path: Path) -> tuple[bool, str]:
     if not path.is_file():
         return False, "文件不存在"
