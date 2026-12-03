@@ -35,6 +35,7 @@
         <n-checkbox-group v-model:value="kinds">
           <n-checkbox value="image" label="图片（贴图、立绘、图标等）" />
           <n-checkbox value="audio" label="音频（语音、音乐、音效）" />
+          <n-checkbox value="video" label="视频（只建索引，可导出原始 .usm）" />
         </n-checkbox-group>
       </n-space>
       <n-space class="mt">
@@ -64,8 +65,8 @@
         <span v-if="eta">，预计还要 {{ eta }}</span>
         <span v-if="job.current"> · {{ job.current }}</span>
       </div>
-      <div class="stats" v-if="job.stats.image || job.stats.audio">
-        <div v-for="(s, k) in { 图片: job.stats.image, 音频: job.stats.audio }" :key="k" v-show="s">
+      <div class="stats" v-if="job.stats.image || job.stats.audio || job.stats.video">
+        <div v-for="(s, k) in { 图片: job.stats.image, 音频: job.stats.audio, 视频: job.stats.video }" :key="k" v-show="s">
           <b>{{ k }}</b>：新增 {{ s?.added }}，更新 {{ s?.updated }}，移除 {{ s?.removed }}，失败 {{ s?.errors }}
         </div>
       </div>
@@ -76,7 +77,7 @@
       <n-table size="small" :single-line="false">
         <thead><tr><th>类型</th><th>已完成</th><th>待处理</th><th>失败</th><th>已被新版本替换</th></tr></thead>
         <tbody>
-          <tr v-for="(label, k) in { blk: '.blk（图片）', pck: '.pck（音频）' }" :key="k">
+          <tr v-for="(label, k) in { blk: '.blk（图片）', pck: '.pck（音频）', usm: '.usm（视频）' }" :key="k">
             <td>{{ label }}</td>
             <td>{{ summary.counts?.[k]?.done || 0 }}</td>
             <td>{{ summary.counts?.[k]?.pending || 0 }}</td>
@@ -101,7 +102,7 @@
         <tbody>
           <tr v-for="r in summary.runs" :key="r.id">
             <td>{{ r.started_at }}</td><td>{{ r.version }}</td>
-            <td>{{ r.kinds.replace('image', '图片').replace('audio', '音频') }}</td>
+            <td>{{ r.kinds.replace('image', '图片').replace('audio', '音频').replace('video', '视频') }}</td>
             <td>{{ r.added }}</td><td>{{ r.updated }}</td><td>{{ r.removed }}</td><td>{{ r.errors }}</td>
             <td>{{ runStatus[r.status] || r.status }}</td>
           </tr>
@@ -122,11 +123,11 @@ const msg = useMessage()
 const job = inject('job')
 const check = ref(null)
 const summary = ref({})
-const kinds = ref(['image', 'audio'])
+const kinds = ref(['image', 'audio', 'video'])
 const runStatus = { done: '完成', cancelled: '已停止', error: '出错', running: '进行中' }
 
 const running = computed(() => job.value?.status === 'running')
-const hasDone = computed(() => (summary.value.counts?.blk?.done || 0) + (summary.value.counts?.pck?.done || 0) > 0)
+const hasDone = computed(() => ['blk', 'pck', 'usm'].some((k) => (summary.value.counts?.[k]?.done || 0) > 0))
 const percent = computed(() => (job.value?.total ? Math.floor((job.value.done / job.value.total) * 1000) / 10 : 0))
 const statusText = computed(() => ({ running: '进行中', done: '已完成', cancelled: '已停止', error: '出错' })[job.value?.status] || '')
 const eta = computed(() => {

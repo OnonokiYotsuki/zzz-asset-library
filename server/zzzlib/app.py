@@ -14,6 +14,7 @@ from .db import get_db
 from .jobs import jobs
 
 app = FastAPI(title="ZZZ 素材库", version=__version__)
+KIND_SOURCE = {"image": "blk", "audio": "pck", "video": "usm"}
 WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
 
 
@@ -89,7 +90,7 @@ def get_job():
 
 @app.post("/api/job/unpack")
 def start_unpack(data: dict = Body(default={})):
-    kinds = [k for k in data.get("kinds", ["image", "audio"]) if k in ("image", "audio")]
+    kinds = [k for k in data.get("kinds", ["image", "audio", "video"]) if k in KIND_SOURCE]
     if not kinds:
         raise HTTPException(400, "请至少选择一种素材")
     s = S()
@@ -98,7 +99,7 @@ def start_unpack(data: dict = Body(default={})):
         with DB().write() as c:
             for k in kinds:
                 c.execute(
-                    "UPDATE sources SET status='pending' WHERE kind=? AND status<>'removed'", ("blk" if k == "image" else "pck",)
+                    "UPDATE sources SET status='pending' WHERE kind=? AND status<>'removed'", (KIND_SOURCE[k],)
                 )
     try:
         job = jobs.start("unpack", "解包", lambda j: unpack.run_unpack(j, s, kinds, retry))
@@ -143,7 +144,7 @@ def _tags_for(db, ids: list[int]) -> dict[int, list[dict]]:
 
 ASSET_FIELDS = (
     "id, kind, name, folder, ext, file, wem_id, bank_id, lang, size, width, height,"
-    " first_version, updated_version, removed, favorite, note, source_id"
+    " first_version, updated_version, removed, favorite, note, source_id, duration"
 )
 
 
@@ -349,6 +350,9 @@ def asset_file(asset_id: int, download: bool = False):
     s = S()
     if a["kind"] == "image":
         path = media.image_file(s, a)
+    elif a["kind"] == "video":
+        path = media.video_file(s, DB(), a)
+        download = True  # 浏览器不能直接播放 .usm
     else:
         path = media.decode_audio(s, DB(), a)
     name = media.export_name(a).split("/")[-1]
@@ -456,7 +460,12 @@ def open_folder(data: dict = Body(...)):
         p = s.export_path
     elif which == "asset":
         a = _get_asset(int(data["id"]))
-        p = media.image_file(s, a) if a["kind"] == "image" else s.export_path
+        if a["kind"] == "image":
+            p = media.image_file(s, a)
+        elif a["kind"] == "video":
+            p = media.video_file(s, DB(), a)
+        else:
+            p = s.export_path
     else:
         p = s.library_path
     p.mkdir(parents=True, exist_ok=True) if which != "asset" else None

@@ -57,8 +57,12 @@ def _source_path(settings: Settings, db: Database, asset) -> Path:
         raise MediaError("找不到素材来源")
     p = data_dir / src["location"] / src["key"]
     if not p.is_file():
-        raise MediaError(f"音频包不存在：{src['key']}，游戏可能已更新，请重新运行解包")
+        raise MediaError(f"游戏文件不存在：{src['key']}，游戏可能已更新，请重新运行解包")
     return p
+
+
+def video_file(settings: Settings, db: Database, asset) -> Path:
+    return _source_path(settings, db, asset)
 
 
 def read_wem(settings: Settings, db: Database, asset) -> bytes:
@@ -116,8 +120,11 @@ def _safe_part(s: str) -> str:
 def export_name(asset) -> str:
     """导出时的相对路径：图片保持容器结构；音频用 语言/包名/备注或ID.wav。"""
     folder = "/".join(_safe_part(p) for p in asset["folder"].split("/") if p)
-    if asset["kind"] == "image":
+    if asset["kind"] in ("image", "video"):
         name = _safe_part(asset["name"])
+        if asset["note"].strip():
+            stem, dot, ext = name.rpartition(".")
+            name = f"{_safe_part(asset['note'].strip())}_{stem}.{ext}" if dot else name
     else:
         base = asset["note"].strip() or asset["name"]
         if asset["note"].strip():
@@ -129,6 +136,8 @@ def export_name(asset) -> str:
 def resolve_export_file(settings: Settings, db: Database, asset) -> Path:
     if asset["kind"] == "image":
         return image_file(settings, asset)
+    if asset["kind"] == "video":
+        return video_file(settings, db, asset)
     return decode_audio(settings, db, asset)
 
 

@@ -4,6 +4,13 @@
       <div v-if="a.kind === 'image'" class="preview checker" :class="{ zoom }" @click="zoom = !zoom">
         <img :src="`/api/assets/${a.id}/file`" :alt="a.name" />
       </div>
+      <div v-else-if="a.kind === 'video'" class="video-box">
+        <div class="big">🎬</div>
+        <div>{{ a.width }} × {{ a.height }} · {{ formatDuration(a.duration) }}</div>
+        <div class="dim small">
+          游戏视频是加密的 CRI USM 格式，网页里不能直接播放。可以下载原始 .usm，用支持解密的第三方工具转换。
+        </div>
+      </div>
       <div v-else class="audio-box">
         <n-button type="primary" round @click="emit('play', a)">
           {{ playingId === a.id ? '❚❚ 暂停' : '▶ 播放' }}
@@ -15,9 +22,9 @@
         <n-button size="small" :type="a.favorite ? 'primary' : 'default'" @click="toggleFav">
           {{ a.favorite ? '★ 已收藏' : '☆ 收藏' }}
         </n-button>
-        <n-button size="small" tag="a" :href="`/api/assets/${a.id}/file?download=true`">下载</n-button>
+        <n-button size="small" tag="a" :href="`/api/assets/${a.id}/file?download=true`">{{ a.kind === 'video' ? '下载原始 .usm' : '下载' }}</n-button>
         <n-button size="small" @click="exportOne">导出到文件夹</n-button>
-        <n-button v-if="a.kind === 'image'" size="small" @click="reveal">在资源管理器中显示</n-button>
+        <n-button v-if="a.kind !== 'audio'" size="small" @click="reveal">在资源管理器中显示</n-button>
       </div>
 
       <div class="field">
@@ -36,7 +43,8 @@
       <n-descriptions :column="1" label-placement="left" size="small" bordered class="desc">
         <n-descriptions-item label="名称"><span class="mono">{{ a.name }}</span></n-descriptions-item>
         <n-descriptions-item label="目录"><span class="mono brk">{{ a.folder || '（根目录）' }}</span></n-descriptions-item>
-        <n-descriptions-item v-if="a.kind === 'image'" label="尺寸">{{ a.width }} × {{ a.height }}</n-descriptions-item>
+        <n-descriptions-item v-if="a.kind !== 'audio'" label="尺寸">{{ a.width }} × {{ a.height }}</n-descriptions-item>
+        <n-descriptions-item v-if="a.kind === 'video'" label="时长">{{ formatDuration(a.duration) }}</n-descriptions-item>
         <n-descriptions-item v-if="a.kind === 'audio'" label="Wwise ID"><span class="mono">{{ a.name }}</span></n-descriptions-item>
         <n-descriptions-item v-if="a.kind === 'audio'" label="语言">{{ a.lang }}</n-descriptions-item>
         <n-descriptions-item v-if="a.bank_id" label="所在 Bank"><span class="mono">{{ a.bank_id }}</span></n-descriptions-item>
@@ -56,7 +64,7 @@ import { computed, ref, watch } from 'vue'
 import {
   NButton, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NSelect, NTag, useMessage,
 } from 'naive-ui'
-import { api, formatSize } from '../api'
+import { api, formatDuration, formatSize } from '../api'
 
 const props = defineProps({ id: Number, tags: Array, playingId: Number })
 const emit = defineEmits(['update:id', 'changed', 'tags-changed', 'play'])
@@ -116,6 +124,9 @@ async function reveal() {
 .preview img { max-width: 100%; max-height: 420px; object-fit: contain; }
 .preview.zoom { max-height: none; overflow: auto; cursor: zoom-out; display: block; }
 .preview.zoom img { max-width: none; max-height: none; }
+.video-box { text-align: center; padding: 24px 12px; background: var(--panel-2); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
+.video-box .big { font-size: 40px; }
+.small { font-size: 12px; line-height: 1.6; }
 .audio-box { display: flex; align-items: center; gap: 12px; padding: 20px 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
 .field { margin-bottom: 14px; }

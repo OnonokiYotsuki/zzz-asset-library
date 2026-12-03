@@ -9,6 +9,9 @@
         <button :class="{ on: kind === 'audio' }" @click="setKind('audio')">
           音频 <span>{{ counts.audio || 0 }}</span>
         </button>
+        <button :class="{ on: kind === 'video' }" @click="setKind('video')">
+          视频 <span>{{ counts.video || 0 }}</span>
+        </button>
       </div>
 
       <div class="section">
@@ -89,7 +92,7 @@
 
       <div class="scroller" ref="scroller">
         <div v-if="!loading && !items.length" class="empty">
-          <template v-if="!counts.image && !counts.audio">
+          <template v-if="!counts.image && !counts.audio && !counts.video">
             <p>素材库还是空的。</p>
             <p class="dim">先到 <router-link to="/settings">设置</router-link> 填好游戏路径和工具，再去 <router-link to="/unpack">解包</router-link>。</p>
           </template>
@@ -119,7 +122,7 @@
         </div>
 
         <!-- 音频列表 -->
-        <div v-else class="alist">
+        <div v-else-if="kind === 'audio'" class="alist">
           <div
             v-for="a in items" :key="a.id" class="arow"
             :class="{ sel: selected.has(a.id), playing: playingId === a.id, removed: a.removed }"
@@ -137,6 +140,29 @@
             </span>
             <span class="afolder dim ellipsis">{{ a.folder }}</span>
             <span class="atags">
+              <n-tag v-for="t in a.tags" :key="t.id" size="tiny" round :color="{ color: t.color + '33', textColor: t.color, borderColor: t.color }">{{ t.name }}</n-tag>
+            </span>
+            <span class="asize dim">{{ formatSize(a.size) }}</span>
+          </div>
+        </div>
+
+        <!-- 视频列表 -->
+        <div v-if="kind === 'video'" class="alist">
+          <div
+            v-for="a in items" :key="a.id" class="arow vrow"
+            :class="{ sel: selected.has(a.id), removed: a.removed }"
+            @click="onClick(a, $event)"
+          >
+            <span class="vicon">🎬</span>
+            <span class="check" :style="{ visibility: selectMode || selected.size ? 'visible' : 'hidden' }">{{ selected.has(a.id) ? '✓' : '' }}</span>
+            <span class="aname ellipsis">
+              <span v-if="a.favorite" class="star">★</span>
+              <b v-if="a.note">{{ a.note }}</b>
+              <span :class="{ dim: a.note }">{{ a.name }}</span>
+            </span>
+            <span class="afolder dim ellipsis">{{ a.folder }}</span>
+            <span class="atags">
+              <span class="dim vmeta">{{ a.width }}×{{ a.height }} · {{ formatDuration(a.duration) }}</span>
               <n-tag v-for="t in a.tags" :key="t.id" size="tiny" round :color="{ color: t.color + '33', textColor: t.color, borderColor: t.color }">{{ t.name }}</n-tag>
             </span>
             <span class="asize dim">{{ formatSize(a.size) }}</span>
@@ -177,7 +203,7 @@
 <script setup>
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NButton, NCheckbox, NInput, NModal, NSelect, NSpace, NSpin, NTag, useMessage } from 'naive-ui'
-import { api, downloadZip, formatSize } from '../api'
+import { api, downloadZip, formatDuration, formatSize } from '../api'
 import FolderTree from '../components/FolderTree.vue'
 import AssetDetail from '../components/AssetDetail.vue'
 import TagManager from '../components/TagManager.vue'
@@ -200,7 +226,7 @@ const sortOptions = [
   { label: '按名称', value: 'name' },
   { label: '最新入库', value: 'newest' },
   { label: '文件大小', value: 'size' },
-  { label: '图片尺寸', value: 'area' },
+  { label: '画面尺寸', value: 'area' },
 ]
 
 const items = ref([])
@@ -518,5 +544,7 @@ onUnmounted(() => { observer?.disconnect(); offJob() })
 .afolder { font-size: 12px; }
 .atags { display: flex; gap: 4px; overflow: hidden; }
 .asize { text-align: right; font-size: 12px; }
+.vicon { width: 30px; text-align: center; font-size: 16px; }
+.vmeta { font-size: 12px; white-space: nowrap; margin-right: 6px; }
 .sentinel { height: 40px; display: flex; justify-content: center; align-items: center; }
 </style>

@@ -36,12 +36,28 @@ def fake_pck(wem_id: int) -> bytes:
     return b"AKPK" + struct.pack("<I", header_size) + head + langs + banks + sounds + externals + wem
 
 
+def fake_usm(w, h, frames, fps) -> bytes:
+    def chunk(magic, payload, dtype=0):
+        ext = 0x18
+        head = bytes([0, ext]) + struct.pack(">H", 0) + bytes([0, 0, 0, dtype]) + struct.pack(">II", 0, fps * 100)
+        head += bytes(ext - len(head))
+        body = head + payload
+        return magic + struct.pack(">I", len(body)) + body
+
+    ivf = b"DKIF" + struct.pack("<HH", 0, 32) + b"VP90" + struct.pack("<HHIII", w, h, fps, 1, frames) + bytes(4)
+    return chunk(b"CRID", bytes(64), 1) + chunk(b"@SFV", b"@UTF" + bytes(60), 1) + chunk(b"@SFV", ivf + bytes(100))
+
+
 def make_game(base: Path, blocks: dict[str, str], persistent: dict[str, str] | None = None, version="3.4.0"):
     game = base / "Zenless Zone Zero" / "games" / "ZenlessZoneZero Game"
     data = game / "ZenlessZoneZero_Data"
     (data / "StreamingAssets" / "Blocks").mkdir(parents=True, exist_ok=True)
     (game / "config.ini").write_text(f"[General]\ngame_version={version}\n", "utf-8")
-    files = []
+    v = data / "StreamingAssets" / "Video" / "HD" / "Gacha"
+    v.mkdir(parents=True, exist_ok=True)
+    usm_bytes = fake_usm(512, 384, 120, 24)
+    (v / "Gacha_Test.usm").write_bytes(usm_bytes)
+    files = [{"remoteName": "Video/HD/Gacha/Gacha_Test.usm", "md5": "123", "fileSize": len(usm_bytes)}]
     for name, content in blocks.items():
         p = data / "StreamingAssets" / "Blocks" / name
         p.write_text(content, "utf-8")
@@ -102,9 +118,11 @@ def test_full_flow(env):
     from zzzlib import unpack
     from zzzlib.db import get_db
 
-    job = run_job(lambda j: unpack.run_unpack(j, s, ["image", "audio"]))
+    job = run_job(lambda j: unpack.run_unpack(j, s, ["image", "audio", "video"]))
     assert job.status == "done", list(job.log)
     db = get_db(s.library_path)
+    vid = db.one("SELECT * FROM assets WHERE kind='video'")
+    assert (vid["name"], vid["folder"], vid["width"], vid["height"], vid["duration"]) == ("Gacha_Test.usm", "HD/Gacha", 512, 384, 5.0)
     imgs = db.query("SELECT * FROM assets WHERE kind='image' ORDER BY uid")
     assert sorted(r["name"] for r in imgs) == ["a.png", "b.png", "c.png", "noname.png"]
     assert [r for r in imgs if r["name"] == "noname.png"][0]["folder"] == "_无容器/Texture2D/2"
@@ -184,6 +202,15 @@ def test_api(env):
     assert z.status_code == 200 and z.content[:2] == b"PK"
     folders = c.get("/api/folders", params={"kind": "image"}).json()
     assert {f["path"] for f in folders} == {"Assets/UI", "Assets/UI/Sub"}
+    c.post("/api/job/unpack", json={"kinds": ["video"]})
+    for _ in range(200):
+        if c.get("/api/job").json()["status"] != "running":
+            break
+        time.sleep(0.05)
+    v = c.get("/api/assets", params={"kind": "video"}).json()
+    assert v["total"] == 1 and v["items"][0]["duration"] == 5.0
+    r = c.get(f"/api/assets/{v['items'][0]['id']}/file")
+    assert r.status_code == 200 and r.content[:4] == b"CRID" and "attachment" in r.headers["content-disposition"]
     st = c.get("/api/stats").json()
     assert st["counts"]["image"] == 2 and st["baseline"] == "3.4.0"
 
