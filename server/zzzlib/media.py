@@ -10,7 +10,7 @@ import threading
 import zipfile
 from pathlib import Path
 
-from . import gamefs
+from . import gamefs, tools
 from .db import Database
 from .settings import Settings
 
@@ -76,6 +76,8 @@ def video_playable(settings: Settings, db: Database, asset) -> Path:
     cmd = settings.hoyo_usm_command()
     if not cmd:
         raise MediaError("没有配置 hoyo-usm，不能播放视频。可以在设置里安装，或者下载原始 .usm")
+    if tools.hoyo_keys_missing(cmd):
+        raise MediaError("hoyo-usm 缺少密钥库，请到设置里重新点“安装 hoyo-usm”")
     with _decode_guard:
         lock = _decode_locks.setdefault(f"video{asset['id']}", threading.Lock())
     with lock:
@@ -91,7 +93,8 @@ def video_playable(settings: Settings, db: Database, asset) -> Path:
         out_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=out_dir) as td:
             args = [*cmd, "export", "--game", "zzz", "--game-root", f"zzz={data_dir.parent}", str(src),
-                    "--audio", "all", "--audio-format", "aac", "--container", "mp4", "--yes", "-o", td]
+                    "--audio", "all", "--audio-format", "aac", "--container", "mp4", "--yes", "-o", td,
+                    *tools.hoyo_keys_args(cmd)]
             try:
                 r = subprocess.run(args, capture_output=True, timeout=900, env=env,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

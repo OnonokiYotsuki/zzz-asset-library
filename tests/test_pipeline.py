@@ -257,3 +257,28 @@ def test_install_buttons_have_backend(env):
     ids = {t for call in re.findall(r"install\(\[([^\]]*)\]\)", vue) for t in re.findall(r"'(\w+)'", call)}
     assert "ffmpeg" in ids
     assert ids <= set(tools.TOOLS) | {"hoyo_usm"}
+
+
+def test_hoyo_usm_keys(env, monkeypatch):
+    """pip 装的 hoyo-usm 不带密钥库：安装时要一起下载，并在调用时传给它。"""
+    import subprocess
+
+    from zzzlib import tools
+    from zzzlib.jobs import Job
+
+    tmp, settings = env
+    scripts = tmp / "app/.venv/Scripts"
+    scripts.mkdir(parents=True)
+    exe = scripts / "hoyo-usm.exe"
+    exe.touch()
+    monkeypatch.setattr(tools.sys, "executable", str(scripts / "python.exe"))
+    monkeypatch.setattr(tools.subprocess, "run", lambda a, **k: subprocess.CompletedProcess(a, 0, b"export", b""))
+    monkeypatch.setattr(tools, "_download", lambda job, url: url.encode())
+    cmd = [str(exe)]
+    ok, msg = tools.check_hoyo_usm(cmd)
+    assert not ok and "密钥库" in msg
+    tools.install_hoyo_usm(Job("tools", "t"))
+    assert tools.check_hoyo_usm(cmd)[0]
+    assert (Path(tools.hoyo_keys_args(cmd)[1]) / "nap_keys.json").is_file()
+    # 用户自备的 hoyo-usm 用它自己的密钥库
+    assert tools.hoyo_keys_args([str(tmp / "other/hoyo-usm.exe")]) == []
