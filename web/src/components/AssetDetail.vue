@@ -4,6 +4,23 @@
       <div v-if="a.kind === 'image'" class="preview checker" :class="{ zoom }" @click="zoom = !zoom">
         <img :src="`/api/assets/${a.id}/file`" :alt="a.name" />
       </div>
+      <template v-else-if="a.kind === 'video'">
+        <div v-if="a.video_playable" class="video-wrap">
+          <video
+            v-if="!videoError" :key="a.id" :src="`/api/assets/${a.id}/file`" controls preload="metadata"
+            @loadeddata="videoLoading = false" @error="onVideoError"
+          />
+          <div v-if="videoLoading && !videoError" class="dim small center">第一次打开需要解密转换，稍等几秒…</div>
+          <div v-if="videoError" class="video-box bad small">{{ videoError }}</div>
+        </div>
+        <div v-else class="video-box">
+          <div class="big">🎬</div>
+          <div>{{ a.width }} × {{ a.height }} · {{ formatDuration(a.duration) }}</div>
+          <div class="dim small">
+            游戏视频是加密的 CRI USM 格式。到「设置」里安装 hoyo-usm 后就能在这里直接播放、导出 mp4；现在可以先下载原始 .usm。
+          </div>
+        </div>
+      </template>
       <div v-else class="audio-box">
         <n-button type="primary" round @click="emit('play', a)">
           {{ playingId === a.id ? '❚❚ 暂停' : '▶ 播放' }}
@@ -15,9 +32,14 @@
         <n-button size="small" :type="a.favorite ? 'primary' : 'default'" @click="toggleFav">
           {{ a.favorite ? '★ 已收藏' : '☆ 收藏' }}
         </n-button>
-        <n-button size="small" tag="a" :href="`/api/assets/${a.id}/file?download=true`">下载</n-button>
+        <n-button size="small" tag="a" :href="`/api/assets/${a.id}/file?download=true`">
+          {{ a.kind === 'video' ? (a.video_playable ? '下载 mp4' : '下载原始 .usm') : '下载' }}
+        </n-button>
+        <n-button v-if="a.kind === 'video' && a.video_playable" size="small" tag="a" :href="`/api/assets/${a.id}/file?download=true&raw=true`">
+          下载原始 .usm
+        </n-button>
         <n-button size="small" @click="exportOne">导出到文件夹</n-button>
-        <n-button v-if="a.kind === 'image'" size="small" @click="reveal">在资源管理器中显示</n-button>
+        <n-button v-if="a.kind !== 'audio'" size="small" @click="reveal">在资源管理器中显示</n-button>
       </div>
 
       <div class="field">
@@ -36,7 +58,8 @@
       <n-descriptions :column="1" label-placement="left" size="small" bordered class="desc">
         <n-descriptions-item label="名称"><span class="mono">{{ a.name }}</span></n-descriptions-item>
         <n-descriptions-item label="目录"><span class="mono brk">{{ a.folder || '（根目录）' }}</span></n-descriptions-item>
-        <n-descriptions-item v-if="a.kind === 'image'" label="尺寸">{{ a.width }} × {{ a.height }}</n-descriptions-item>
+        <n-descriptions-item v-if="a.kind !== 'audio'" label="尺寸">{{ a.width }} × {{ a.height }}</n-descriptions-item>
+        <n-descriptions-item v-if="a.kind === 'video'" label="时长">{{ formatDuration(a.duration) }}</n-descriptions-item>
         <n-descriptions-item v-if="a.kind === 'audio'" label="Wwise ID"><span class="mono">{{ a.name }}</span></n-descriptions-item>
         <n-descriptions-item v-if="a.kind === 'audio'" label="语言">{{ a.lang }}</n-descriptions-item>
         <n-descriptions-item v-if="a.bank_id" label="所在 Bank"><span class="mono">{{ a.bank_id }}</span></n-descriptions-item>
@@ -56,7 +79,7 @@ import { computed, ref, watch } from 'vue'
 import {
   NButton, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NSelect, NTag, useMessage,
 } from 'naive-ui'
-import { api, formatSize } from '../api'
+import { api, formatDuration, formatSize } from '../api'
 
 const props = defineProps({ id: Number, tags: Array, playingId: Number })
 const emit = defineEmits(['update:id', 'changed', 'tags-changed', 'play'])
@@ -64,10 +87,24 @@ const msg = useMessage()
 const a = ref(null)
 const note = ref('')
 const zoom = ref(false)
+const videoLoading = ref(true)
+const videoError = ref('')
+async function onVideoError() {
+  // <video> 拿不到错误详情，再请求一次读出后端给的原因
+  try {
+    const r = await fetch(`/api/assets/${a.value.id}/file`)
+    const j = await r.json().catch(() => ({}))
+    videoError.value = j.detail || '浏览器无法播放这个视频'
+  } catch (e) {
+    videoError.value = e.message
+  }
+}
 const tagOptions = computed(() => (props.tags || []).map((t) => ({ label: t.name, value: t.name })))
 
 watch(() => props.id, async (id) => {
   zoom.value = false
+  videoLoading.value = true
+  videoError.value = ''
   if (id == null) return
   try {
     a.value = await api.get(`/api/assets/${id}`)
@@ -116,6 +153,12 @@ async function reveal() {
 .preview img { max-width: 100%; max-height: 420px; object-fit: contain; }
 .preview.zoom { max-height: none; overflow: auto; cursor: zoom-out; display: block; }
 .preview.zoom img { max-width: none; max-height: none; }
+.video-wrap video { width: 100%; max-height: 420px; background: #000; border-radius: 8px; }
+.center { text-align: center; padding: 6px; }
+.bad { color: #e88080; }
+.video-box { text-align: center; padding: 24px 12px; background: var(--panel-2); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
+.video-box .big { font-size: 40px; }
+.small { font-size: 12px; line-height: 1.6; }
 .audio-box { display: flex; align-items: center; gap: 12px; padding: 20px 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
 .field { margin-bottom: 14px; }

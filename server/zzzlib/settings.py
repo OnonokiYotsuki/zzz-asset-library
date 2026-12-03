@@ -23,6 +23,8 @@ class Settings:
     export_dir: str = "exports"  # “导出到文件夹”的目标目录
     animestudio_cli: str = "tools/AnimeStudio/AnimeStudio.CLI.exe"
     vgmstream_cli: str = "tools/vgmstream/vgmstream-cli.exe"
+    hoyo_usm: str = ""  # 可选：hoyo-usm 命令或 exe 路径，用于解密播放视频；留空表示不启用
+    ffmpeg: str = "tools/ffmpeg/bin/ffmpeg.exe"  # hoyo-usm 合成视频时需要
     workers: int = 4  # 同时运行的解包进程数
     container_filter: str = ""  # 可选：只解包容器路径匹配这个正则的图片，如 NapResources/UI
     version_label: str = ""  # 留空则自动读取游戏 config.ini 中的版本号
@@ -47,6 +49,23 @@ class Settings:
     @property
     def vgmstream_path(self) -> Path:
         return self.resolve(self.vgmstream_cli)
+
+    @property
+    def ffmpeg_path(self) -> Path:
+        return self.resolve(self.ffmpeg)
+
+    def hoyo_usm_command(self) -> list[str] | None:
+        """hoyo-usm 的调用方式：填 exe/脚本路径就直接运行；填命令名就按命令查找。"""
+        v = self.hoyo_usm.strip().strip('"')
+        if not v:
+            return None
+        p = self.resolve(v)
+        if p.is_file():
+            return [str(p)]
+        import shutil
+
+        found = shutil.which(v)
+        return [found] if found else None
 
 
 _lock = threading.Lock()

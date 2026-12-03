@@ -36,12 +36,28 @@ def fake_pck(wem_id: int) -> bytes:
     return b"AKPK" + struct.pack("<I", header_size) + head + langs + banks + sounds + externals + wem
 
 
+def fake_usm(w, h, frames, fps) -> bytes:
+    def chunk(magic, payload, dtype=0):
+        ext = 0x18
+        head = bytes([0, ext]) + struct.pack(">H", 0) + bytes([0, 0, 0, dtype]) + struct.pack(">II", 0, fps * 100)
+        head += bytes(ext - len(head))
+        body = head + payload
+        return magic + struct.pack(">I", len(body)) + body
+
+    ivf = b"DKIF" + struct.pack("<HH", 0, 32) + b"VP90" + struct.pack("<HHIII", w, h, fps, 1, frames) + bytes(4)
+    return chunk(b"CRID", bytes(64), 1) + chunk(b"@SFV", b"@UTF" + bytes(60), 1) + chunk(b"@SFV", ivf + bytes(100))
+
+
 def make_game(base: Path, blocks: dict[str, str], persistent: dict[str, str] | None = None, version="3.4.0"):
     game = base / "Zenless Zone Zero" / "games" / "ZenlessZoneZero Game"
     data = game / "ZenlessZoneZero_Data"
     (data / "StreamingAssets" / "Blocks").mkdir(parents=True, exist_ok=True)
     (game / "config.ini").write_text(f"[General]\ngame_version={version}\n", "utf-8")
-    files = []
+    v = data / "StreamingAssets" / "Video" / "HD" / "Gacha"
+    v.mkdir(parents=True, exist_ok=True)
+    usm_bytes = fake_usm(512, 384, 120, 24)
+    (v / "Gacha_Test.usm").write_bytes(usm_bytes)
+    files = [{"remoteName": "Video/HD/Gacha/Gacha_Test.usm", "md5": "123", "fileSize": len(usm_bytes)}]
     for name, content in blocks.items():
         p = data / "StreamingAssets" / "Blocks" / name
         p.write_text(content, "utf-8")
@@ -102,9 +118,11 @@ def test_full_flow(env):
     from zzzlib import unpack
     from zzzlib.db import get_db
 
-    job = run_job(lambda j: unpack.run_unpack(j, s, ["image", "audio"]))
+    job = run_job(lambda j: unpack.run_unpack(j, s, ["image", "audio", "video"]))
     assert job.status == "done", list(job.log)
     db = get_db(s.library_path)
+    vid = db.one("SELECT * FROM assets WHERE kind='video'")
+    assert (vid["name"], vid["folder"], vid["width"], vid["height"], vid["duration"]) == ("Gacha_Test.usm", "HD/Gacha", 512, 384, 5.0)
     imgs = db.query("SELECT * FROM assets WHERE kind='image' ORDER BY uid")
     assert sorted(r["name"] for r in imgs) == ["a.png", "b.png", "c.png", "noname.png"]
     assert [r for r in imgs if r["name"] == "noname.png"][0]["folder"] == "_无容器/Texture2D/2"
@@ -184,6 +202,25 @@ def test_api(env):
     assert z.status_code == 200 and z.content[:2] == b"PK"
     folders = c.get("/api/folders", params={"kind": "image"}).json()
     assert {f["path"] for f in folders} == {"Assets/UI", "Assets/UI/Sub"}
+    c.post("/api/job/unpack", json={"kinds": ["video"]})
+    for _ in range(200):
+        if c.get("/api/job").json()["status"] != "running":
+            break
+        time.sleep(0.05)
+    v = c.get("/api/assets", params={"kind": "video"}).json()
+    assert v["total"] == 1 and v["items"][0]["duration"] == 5.0
+    vid_id = v["items"][0]["id"]
+    r = c.get(f"/api/assets/{vid_id}/file")
+    assert r.status_code == 200 and r.content[:4] == b"CRID" and "attachment" in r.headers["content-disposition"]
+    # 配置 hoyo-usm 后：播放得到 mp4，raw=true 仍可下载原始 .usm，导出为 mp4
+    c.put("/api/settings", json={"hoyo_usm": tool_path(tmp, "fake_hoyo_usm.py")})
+    assert c.get("/api/settings/check").json()["hoyo_usm"]["ok"]
+    r = c.get(f"/api/assets/{vid_id}/file")
+    assert r.status_code == 200 and b"ftyp" in r.content[:12]
+    assert c.get(f"/api/assets/{vid_id}").json()["export_name"].endswith(".mp4")
+    assert c.get(f"/api/assets/{vid_id}/file", params={"raw": True}).content[:4] == b"CRID"
+    res = c.post("/api/export/folder", json={"ids": [vid_id]}).json()
+    assert res["ok"] == 1 and (tmp / "out" / "HD/Gacha/Gacha_Test.mp4").is_file()
     st = c.get("/api/stats").json()
     assert st["counts"]["image"] == 2 and st["baseline"] == "3.4.0"
 
@@ -208,3 +245,40 @@ def test_audio_64bit_id(env):
     assert [(a["wem_id"], a["name"]) for a in items] == [(wem_id, str(wem_id))]
     detail = c.get(f"/api/assets/{items[0]['id']}").json()
     assert detail["wem_id"] == wem_id and detail["export_name"].endswith(f"/{wem_id}.wav")
+
+
+def test_install_buttons_have_backend(env):
+    """设置页每个安装按钮请求的工具，后端都要认识。"""
+    import re
+
+    from zzzlib import tools
+
+    vue = (ROOT / "web/src/views/Settings.vue").read_text("utf-8")
+    ids = {t for call in re.findall(r"install\(\[([^\]]*)\]\)", vue) for t in re.findall(r"'(\w+)'", call)}
+    assert "ffmpeg" in ids
+    assert ids <= set(tools.TOOLS) | {"hoyo_usm"}
+
+
+def test_hoyo_usm_keys(env, monkeypatch):
+    """pip 装的 hoyo-usm 不带密钥库：安装时要一起下载，并在调用时传给它。"""
+    import subprocess
+
+    from zzzlib import tools
+    from zzzlib.jobs import Job
+
+    tmp, settings = env
+    scripts = tmp / "app/.venv/Scripts"
+    scripts.mkdir(parents=True)
+    exe = scripts / "hoyo-usm.exe"
+    exe.touch()
+    monkeypatch.setattr(tools.sys, "executable", str(scripts / "python.exe"))
+    monkeypatch.setattr(tools.subprocess, "run", lambda a, **k: subprocess.CompletedProcess(a, 0, b"export", b""))
+    monkeypatch.setattr(tools, "_download", lambda job, url: url.encode())
+    cmd = [str(exe)]
+    ok, msg = tools.check_hoyo_usm(cmd)
+    assert not ok and "密钥库" in msg
+    tools.install_hoyo_usm(Job("tools", "t"))
+    assert tools.check_hoyo_usm(cmd)[0]
+    assert (Path(tools.hoyo_keys_args(cmd)[1]) / "nap_keys.json").is_file()
+    # 用户自备的 hoyo-usm 用它自己的密钥库
+    assert tools.hoyo_keys_args([str(tmp / "other/hoyo-usm.exe")]) == []

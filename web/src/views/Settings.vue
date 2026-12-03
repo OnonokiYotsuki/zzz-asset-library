@@ -47,6 +47,25 @@
           <template #feedback><Status :s="check?.vgmstream" /></template>
         </n-form-item>
 
+        <n-form-item label="hoyo-usm（可选，解密播放视频用）">
+          <n-input v-model:value="form.hoyo_usm" placeholder="留空表示不启用；可填 hoyo-usm 的 exe 路径或命令名" />
+          <template #feedback>
+            <Status :s="check?.hoyo_usm" />
+            <span class="dim">第三方开源工具 <a href="https://github.com/Furina1027/hoyo-usm" target="_blank">hoyo-usm</a>，自带社区维护的视频密钥库。新版本视频要等它更新密钥库后才能解。</span>
+          </template>
+        </n-form-item>
+
+        <n-form-item label="ffmpeg 路径（hoyo-usm 合成视频时需要）">
+          <n-input v-model:value="form.ffmpeg" />
+          <template #feedback><Status :s="check?.ffmpeg" /></template>
+        </n-form-item>
+
+        <n-space>
+          <n-button @click="install(['hoyo_usm'])" :disabled="jobRunning">安装 hoyo-usm</n-button>
+          <n-button @click="install(['ffmpeg'])" :disabled="jobRunning">下载 ffmpeg</n-button>
+        </n-space>
+        <p class="dim small">安装 hoyo-usm 需要电脑上装有 git，会通过 pip 装进本程序自己的 Python 环境。</p>
+
         <n-space>
           <n-button @click="install(['animestudio', 'vgmstream'])" :disabled="jobRunning">一键下载两个工具</n-button>
           <n-button @click="install(['animestudio'])" :disabled="jobRunning" quaternary>只下载 AnimeStudio</n-button>

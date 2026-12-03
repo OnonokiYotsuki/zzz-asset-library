@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS meta (
 CREATE TABLE IF NOT EXISTS sources (
     id INTEGER PRIMARY KEY,
     key TEXT NOT NULL UNIQUE,
-    kind TEXT NOT NULL,            -- blk | pck
+    kind TEXT NOT NULL,            -- blk | pck | usm
     location TEXT,                 -- Persistent | StreamingAssets
     size INTEGER,
     fingerprint TEXT,              -- 游戏清单里的哈希，或 大小+修改时间
@@ -35,7 +35,7 @@ CREATE INDEX IF NOT EXISTS idx_sources_status ON sources(kind, status);
 
 CREATE TABLE IF NOT EXISTS assets (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL,            -- image | audio
+    kind TEXT NOT NULL,            -- image | audio | video
     uid TEXT NOT NULL UNIQUE,      -- 稳定标识：image:<容器>/<文件名>，audio:<语言>:<wem id>
     name TEXT NOT NULL,
     folder TEXT NOT NULL DEFAULT '', -- 浏览用的虚拟目录（图片是容器路径，音频是 语言/包名）
@@ -89,6 +89,12 @@ CREATE TABLE IF NOT EXISTS runs (
 """
 
 
+# 后加的列：老数据库打开时自动补上
+MIGRATIONS = [
+    ("duration", "REAL"),  # 视频时长（秒）
+]
+
+
 class Database:
     def __init__(self, path: Path):
         self.path = path
@@ -97,6 +103,10 @@ class Database:
         self._write_lock = threading.RLock()
         with self.connect() as c:
             c.executescript(SCHEMA)
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(assets)")}
+            for name, decl in MIGRATIONS:
+                if name not in cols:
+                    c.execute(f"ALTER TABLE assets ADD COLUMN {name} {decl}")
 
     def connect(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)

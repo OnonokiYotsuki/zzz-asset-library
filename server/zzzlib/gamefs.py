@@ -21,7 +21,9 @@ ROOTS = ("Persistent", "StreamingAssets")
 MANIFESTS = {
     "blk": ("res_version_persist", "res_version"),
     "pck": ("audio_version_persist", "audio_version"),
+    "usm": ("res_version_persist", "res_version"),
 }
+SUBDIRS = {"blk": "Blocks", "pck": "Audio", "usm": "Video"}
 
 
 @dataclass
@@ -102,8 +104,8 @@ def _load_manifest(data_dir: Path, kind: str) -> dict[str, dict] | None:
 
 
 def list_game_files(data_dir: Path, kind: str) -> list[GameFile]:
-    """列出某类资源当前生效的文件。kind: blk 或 pck。"""
-    sub = "Blocks" if kind == "blk" else "Audio"
+    """列出某类资源当前生效的文件。kind: blk / pck / usm。"""
+    sub = SUBDIRS[kind]
     ext = "." + kind
     manifest = _load_manifest(data_dir, kind)
     found: dict[str, GameFile] = {}

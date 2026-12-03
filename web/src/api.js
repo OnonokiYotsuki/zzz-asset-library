@@ -42,6 +42,13 @@ export function formatSize(n) {
   return (n / 1024 / 1024).toFixed(1) + ' MB'
 }
 
+export function formatDuration(sec) {
+  if (sec == null) return '--:--'
+  const m = Math.floor(sec / 60)
+  const s = Math.round(sec % 60)
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
 export async function downloadZip(ids) {
   const r = await fetch('/api/export/zip', {
     method: 'POST',

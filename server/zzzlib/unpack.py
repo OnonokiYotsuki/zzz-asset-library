@@ -14,7 +14,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 
-from . import akpk, gamefs
+from . import akpk, gamefs, usm
 from .db import Database, get_db
 from .jobs import Job
 from .settings import Settings
@@ -383,6 +383,59 @@ def run_audio(job: Job, settings: Settings, db: Database, data_dir: Path, versio
     stats["removed"] += mark_orphans_removed(db, "audio")
 
 
+# ---------------------------------------------------------------- 视频
+
+def run_video(job: Job, settings: Settings, db: Database, data_dir: Path, version: str, retry_errors: bool):
+    """视频只建索引：读取分辨率、时长等信息，不解密不转码，导出时复制原始 .usm。"""
+    statuses = ("pending", "error") if retry_errors else ("pending",)
+    todo = db.query(
+        f"SELECT * FROM sources WHERE kind='usm' AND status IN ({','.join('?' * len(statuses))}) ORDER BY key",
+        statuses,
+    )
+    job.set_phase(f"索引视频：{len(todo)} 个文件待处理", len(todo))
+    stats = job.stats.setdefault("video", {"added": 0, "updated": 0, "removed": 0, "errors": 0})
+    for src in todo:
+        job.check()
+        path = data_dir / src["location"] / src["key"]
+        try:
+            info = usm.read_usm_info(str(path))
+        except Exception as e:  # noqa: BLE001
+            with db.write() as c:
+                c.execute("UPDATE sources SET status='error', error=? WHERE id=?", (str(e)[:2000], src["id"]))
+            stats["errors"] += 1
+            job.step(src["key"], error=True)
+            continue
+        rel = PurePosixPath(src["key"])
+        parts = rel.parent.parts[1:]  # 去掉开头的 Video
+        folder = "/".join(parts)
+        with db.write() as c:
+            res = upsert_asset(
+                c,
+                f"video:{src['key']}",
+                {
+                    "kind": "video",
+                    "name": rel.name,
+                    "folder": folder,
+                    "ext": "usm",
+                    "source_id": src["id"],
+                    "size": src["size"],
+                    "width": info.width,
+                    "height": info.height,
+                    "duration": info.duration,
+                },
+                version,
+                ("size",),
+            )
+            if res != "same":
+                stats[res] += 1
+            c.execute(
+                "UPDATE sources SET status='done', done_fingerprint=fingerprint, error=NULL, asset_count=1, updated_at=? WHERE id=?",
+                (now(), src["id"]),
+            )
+        job.step(src["key"])
+    stats["removed"] += mark_orphans_removed(db, "video")
+
+
 # ---------------------------------------------------------------- 入口
 
 def run_unpack(job: Job, settings: Settings, kinds: list[str], retry_errors: bool = True):
@@ -408,7 +461,14 @@ def run_unpack(job: Job, settings: Settings, kinds: list[str], retry_errors: boo
             s = sync_sources(db, files, "pck", version)
             job.info(f".pck 共 {s['files']} 个：新增 {s['added']}，变化 {s['changed']}，移除 {s['removed']}，待处理 {s['pending']}")
             job.stats["pck_scan"] = s
+        if "video" in kinds:
+            files = gamefs.list_game_files(data_dir, "usm")
+            s = sync_sources(db, files, "usm", version)
+            job.info(f".usm 共 {s['files']} 个：新增 {s['added']}，变化 {s['changed']}，移除 {s['removed']}，待处理 {s['pending']}")
+            job.stats["usm_scan"] = s
         job.check()
+        if "video" in kinds:  # 视频只读文件头，很快
+            run_video(job, settings, db, data_dir, version, retry_errors)
         if "audio" in kinds:  # 音频只读索引，很快，先做
             run_audio(job, settings, db, data_dir, version, retry_errors)
         if "image" in kinds:
@@ -419,7 +479,7 @@ def run_unpack(job: Job, settings: Settings, kinds: list[str], retry_errors: boo
         raise
     finally:
         totals = {"added": 0, "updated": 0, "removed": 0, "errors": 0}
-        for k in ("image", "audio"):
+        for k in ("image", "audio", "video"):
             for f in totals:
                 totals[f] += job.stats.get(k, {}).get(f, 0)
         with db.write() as c:

@@ -14,6 +14,7 @@ from .db import get_db
 from .jobs import jobs
 
 app = FastAPI(title="ZZZ 素材库", version=__version__)
+KIND_SOURCE = {"image": "blk", "audio": "pck", "video": "usm"}
 WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
 
 
@@ -58,6 +59,8 @@ def check_settings():
         lib_ok, lib_msg = False, str(e)
     a_ok, a_msg = tools.check_animestudio(s.animestudio_path)
     v_ok, v_msg = tools.check_vgmstream(s.vgmstream_path)
+    h_ok, h_msg = tools.check_hoyo_usm(s.hoyo_usm_command())
+    f_ok, f_msg = tools.check_ffmpeg(s.ffmpeg_path)
     return {
         "game": game,
         "version": version,
@@ -65,16 +68,27 @@ def check_settings():
         "export": {"ok": True, "message": str(s.export_path)},
         "animestudio": {"ok": a_ok, "message": a_msg},
         "vgmstream": {"ok": v_ok, "message": v_msg},
+        "hoyo_usm": {"ok": h_ok, "message": h_msg},
+        "ffmpeg": {"ok": f_ok, "message": f_msg},
     }
 
 
 @app.post("/api/tools/install")
 def install_tools(data: dict = Body(...)):
-    ids = [t for t in data.get("tools", []) if t in tools.TOOLS]
-    if not ids:
+    want = data.get("tools", [])
+    ids = [t for t in want if t in tools.TOOLS]
+    hoyo = "hoyo_usm" in want
+    if not ids and not hoyo:
         raise HTTPException(400, "没有选择工具")
+
+    def run(j):
+        if ids:
+            tools.install(j, ids)
+        if hoyo:
+            tools.install_hoyo_usm(j)
+
     try:
-        job = jobs.start("tools", "下载工具", lambda j: tools.install(j, ids))
+        job = jobs.start("tools", "安装工具", run)
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
     return job.to_dict()
@@ -89,7 +103,7 @@ def get_job():
 
 @app.post("/api/job/unpack")
 def start_unpack(data: dict = Body(default={})):
-    kinds = [k for k in data.get("kinds", ["image", "audio"]) if k in ("image", "audio")]
+    kinds = [k for k in data.get("kinds", ["image", "audio", "video"]) if k in KIND_SOURCE]
     if not kinds:
         raise HTTPException(400, "请至少选择一种素材")
     s = S()
@@ -98,7 +112,7 @@ def start_unpack(data: dict = Body(default={})):
         with DB().write() as c:
             for k in kinds:
                 c.execute(
-                    "UPDATE sources SET status='pending' WHERE kind=? AND status<>'removed'", ("blk" if k == "image" else "pck",)
+                    "UPDATE sources SET status='pending' WHERE kind=? AND status<>'removed'", (KIND_SOURCE[k],)
                 )
     try:
         job = jobs.start("unpack", "解包", lambda j: unpack.run_unpack(j, s, kinds, retry))
@@ -143,7 +157,7 @@ def _tags_for(db, ids: list[int]) -> dict[int, list[dict]]:
 
 ASSET_FIELDS = (
     "id, kind, name, folder, ext, file, wem_id, bank_id, lang, size, width, height,"
-    " first_version, updated_version, removed, favorite, note, source_id"
+    " first_version, updated_version, removed, favorite, note, source_id, duration"
 )
 
 
@@ -285,7 +299,8 @@ def get_asset(asset_id: int):
     src = db.one("SELECT key, location, first_version, updated_version FROM sources WHERE id=?", (a["source_id"],))
     a["source"] = dict(src) if src else None
     a["tags"] = _tags_for(db, [asset_id])[asset_id]
-    a["export_name"] = media.export_name(a)
+    a["export_name"] = media.export_name(a, a["kind"] == "video" and bool(S().hoyo_usm_command()))
+    a["video_playable"] = bool(S().hoyo_usm_command())
     return a
 
 
@@ -344,14 +359,20 @@ def asset_thumb(asset_id: int):
 
 
 @app.get("/api/assets/{asset_id}/file")
-def asset_file(asset_id: int, download: bool = False):
+def asset_file(asset_id: int, download: bool = False, raw: bool = False):
     a = _get_asset(asset_id)
     s = S()
     if a["kind"] == "image":
         path = media.image_file(s, a)
+    elif a["kind"] == "video":
+        if raw or not s.hoyo_usm_command():
+            path = media.video_file(s, DB(), a)
+            download = True  # 浏览器不能直接播放 .usm
+        else:
+            path = media.video_playable(s, DB(), a)
     else:
         path = media.decode_audio(s, DB(), a)
-    name = media.export_name(a).split("/")[-1]
+    name = media.export_name(a, path.suffix == ".mp4").split("/")[-1]
     return FileResponse(path, filename=name if download else None, content_disposition_type="attachment" if download else "inline")
 
 
@@ -456,7 +477,12 @@ def open_folder(data: dict = Body(...)):
         p = s.export_path
     elif which == "asset":
         a = _get_asset(int(data["id"]))
-        p = media.image_file(s, a) if a["kind"] == "image" else s.export_path
+        if a["kind"] == "image":
+            p = media.image_file(s, a)
+        elif a["kind"] == "video":
+            p = media.video_file(s, DB(), a)
+        else:
+            p = s.export_path
     else:
         p = s.library_path
     p.mkdir(parents=True, exist_ok=True) if which != "asset" else None
