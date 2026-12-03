@@ -245,3 +245,15 @@ def test_audio_64bit_id(env):
     assert [(a["wem_id"], a["name"]) for a in items] == [(wem_id, str(wem_id))]
     detail = c.get(f"/api/assets/{items[0]['id']}").json()
     assert detail["wem_id"] == wem_id and detail["export_name"].endswith(f"/{wem_id}.wav")
+
+
+def test_install_buttons_have_backend(env):
+    """设置页每个安装按钮请求的工具，后端都要认识。"""
+    import re
+
+    from zzzlib import tools
+
+    vue = (ROOT / "web/src/views/Settings.vue").read_text("utf-8")
+    ids = {t for call in re.findall(r"install\(\[([^\]]*)\]\)", vue) for t in re.findall(r"'(\w+)'", call)}
+    assert "ffmpeg" in ids
+    assert ids <= set(tools.TOOLS) | {"hoyo_usm"}

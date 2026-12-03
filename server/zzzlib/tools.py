@@ -1,4 +1,4 @@
-"""一键下载外部工具（AnimeStudio CLI、vgmstream）到程序目录 tools/ 下。"""
+"""一键下载外部工具（AnimeStudio CLI、vgmstream、ffmpeg）到程序目录 tools/ 下。"""
 from __future__ import annotations
 
 import io
@@ -26,6 +26,13 @@ TOOLS = {
         "dir": "tools/vgmstream",
         "exe": "vgmstream-cli.exe",
         "setting": "vgmstream_cli",
+    },
+    "ffmpeg": {
+        "name": "ffmpeg",
+        "url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+        "dir": "tools/ffmpeg",
+        "exe": "ffmpeg.exe",
+        "setting": "ffmpeg",
     },
 }
 
