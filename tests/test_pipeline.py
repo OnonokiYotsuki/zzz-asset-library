@@ -1,4 +1,6 @@
 import json
+import os
+import struct
 import shutil
 import sys
 import time
@@ -10,6 +12,28 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "server"))
 
 REAL_PCK = Path("/mnt/user-data/uploads/Zenless Zone Zero/games/ZenlessZoneZero Game/ZenlessZoneZero_Data/StreamingAssets/Audio/Windows/Min/Minimum.pck")
+
+
+def tool_path(tmp: Path, script_name: str) -> str:
+    """假工具的可执行路径。Windows 不能直接运行 .py，用 .cmd 包一层。"""
+    script = Path(__file__).resolve().with_name(script_name)
+    if os.name != "nt":
+        return str(script)
+    cmd = tmp / f"{script.stem}.cmd"
+    cmd.write_text(f'@"{sys.executable}" "{script}" %*\n')
+    return str(cmd)
+
+
+def fake_pck(wem_id: int) -> bytes:
+    """只含一条 external 音频（64 位 ID）的最小 AKPK。"""
+    wem = b"RIFF" + bytes(60)
+    langs = struct.pack("<III", 1, 12, 0) + b"sfx\0"
+    banks = sounds = struct.pack("<I", 0)
+    ext_size = 4 + 24
+    header_size = 20 + len(langs) + len(banks) + len(sounds) + ext_size
+    externals = struct.pack("<I", 1) + struct.pack("<QIIII", wem_id, 1, len(wem), 8 + header_size, 0)
+    head = struct.pack("<IIIII", 1, len(langs), len(banks), len(sounds), len(externals))
+    return b"AKPK" + struct.pack("<I", header_size) + head + langs + banks + sounds + externals + wem
 
 
 def make_game(base: Path, blocks: dict[str, str], persistent: dict[str, str] | None = None, version="3.4.0"):
@@ -72,7 +96,7 @@ def test_full_flow(env):
     s = settings.save({
         "game_dir": str(game),
         "library_dir": str(tmp / "lib"),
-        "animestudio_cli": str(Path(__file__).with_name("fake_animestudio.py")),
+        "animestudio_cli": tool_path(tmp, "fake_animestudio.py"),
         "workers": 2,
     })
     from zzzlib import unpack
@@ -128,7 +152,7 @@ def test_api(env):
         "game_dir": str(game),
         "library_dir": str(tmp / "lib"),
         "export_dir": str(tmp / "out"),
-        "animestudio_cli": str(Path(__file__).with_name("fake_animestudio.py")),
+        "animestudio_cli": tool_path(tmp, "fake_animestudio.py"),
     })
     from fastapi.testclient import TestClient
     from zzzlib.app import app
@@ -162,3 +186,25 @@ def test_api(env):
     assert {f["path"] for f in folders} == {"Assets/UI", "Assets/UI/Sub"}
     st = c.get("/api/stats").json()
     assert st["counts"]["image"] == 2 and st["baseline"] == "3.4.0"
+
+
+def test_audio_64bit_id(env):
+    """external 音频的 ID 可能超过 2**63，不能让 SQLite 溢出，接口要返回原始 ID。"""
+    tmp, settings = env
+    wem_id = 9229805592419356660
+    game = make_game(tmp, {})
+    audio = game / "games/ZenlessZoneZero Game/ZenlessZoneZero_Data/StreamingAssets/Audio/Windows/Full"
+    audio.mkdir(parents=True)
+    (audio / "Big.pck").write_bytes(fake_pck(wem_id))
+    s = settings.save({"game_dir": str(game), "library_dir": str(tmp / "lib")})
+    from fastapi.testclient import TestClient
+    from zzzlib import unpack
+    from zzzlib.app import app
+
+    job = run_job(lambda j: unpack.run_unpack(j, s, ["audio"]))
+    assert job.status == "done", list(job.log)
+    c = TestClient(app)
+    items = [a for a in c.get("/api/assets", params={"kind": "audio"}).json()["items"] if a["folder"].endswith("/Big")]
+    assert [(a["wem_id"], a["name"]) for a in items] == [(wem_id, str(wem_id))]
+    detail = c.get(f"/api/assets/{items[0]['id']}").json()
+    assert detail["wem_id"] == wem_id and detail["export_name"].endswith(f"/{wem_id}.wav")

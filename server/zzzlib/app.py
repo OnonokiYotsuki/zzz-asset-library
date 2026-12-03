@@ -147,6 +147,18 @@ ASSET_FIELDS = (
 )
 
 
+def _unsigned(v):
+    """数据库里存的是有符号 64 位，还原成 Wwise 的无符号 ID。"""
+    return v + (1 << 64) if isinstance(v, int) and v < 0 else v
+
+
+def _asset_dict(row) -> dict:
+    a = dict(row)
+    a["wem_id"] = _unsigned(a["wem_id"])
+    a["bank_id"] = _unsigned(a["bank_id"])
+    return a
+
+
 def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed):
     where, params = ["kind=?"], [kind]
     where.append("removed=1" if removed else "removed=0")
@@ -209,7 +221,7 @@ def list_assets(
         f"SELECT {ASSET_FIELDS} FROM assets WHERE {where} ORDER BY {_order(kind, sort)} LIMIT ? OFFSET ?",
         (*params, limit, offset),
     )
-    items = [dict(r) for r in rows]
+    items = [_asset_dict(r) for r in rows]
     tags = _tags_for(db, [i["id"] for i in items])
     for i in items:
         i["tags"] = tags[i["id"]]
@@ -269,7 +281,7 @@ def _get_asset(asset_id: int):
 @app.get("/api/assets/{asset_id}")
 def get_asset(asset_id: int):
     db = DB()
-    a = dict(_get_asset(asset_id))
+    a = _asset_dict(_get_asset(asset_id))
     src = db.one("SELECT key, location, first_version, updated_version FROM sources WHERE id=?", (a["source_id"],))
     a["source"] = dict(src) if src else None
     a["tags"] = _tags_for(db, [asset_id])[asset_id]

@@ -94,6 +94,11 @@ def mark_orphans_removed(db: Database, kind: str) -> int:
         return cur.rowcount
 
 
+def _signed64(v: int | None) -> int | None:
+    """SQLite 只能存有符号 64 位整数，Wwise 的 ID 是无符号的。"""
+    return v - (1 << 64) if v is not None and v >= (1 << 63) else v
+
+
 def upsert_asset(c, uid: str, values: dict, version: str, changed_fields: tuple[str, ...]) -> str:
     """插入或更新素材，保留用户的标签/收藏/备注。返回 added | updated | same。"""
     row = c.execute("SELECT * FROM assets WHERE uid=?", (uid,)).fetchone()
@@ -352,8 +357,8 @@ def run_audio(job: Job, settings: Settings, db: Database, data_dir: Path, versio
                     "name": str(e.wem_id),
                     "ext": "wem",
                     "source_id": src["id"],
-                    "wem_id": e.wem_id,
-                    "bank_id": e.bank_id,
+                    "wem_id": _signed64(e.wem_id),
+                    "bank_id": _signed64(e.bank_id),
                     "lang": e.lang,
                     "offset": e.offset,
                     "length": e.size,

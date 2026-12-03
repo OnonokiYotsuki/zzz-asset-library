@@ -73,7 +73,7 @@ def read_wem(settings: Settings, db: Database, asset) -> bytes:
 
 def decode_audio(settings: Settings, db: Database, asset) -> Path:
     """把 wem 解成 wav 并缓存。"""
-    key = f"{asset['lang']}_{asset['wem_id']}_{asset['length']}"
+    key = f"{asset['lang']}_{asset['name']}_{asset['length']}"
     safe = re.sub(r"[^\w\-]", "_", key)
     out = settings.library_path / "cache" / "audio" / f"{safe}.wav"
     if out.is_file() and out.stat().st_size > 0:
@@ -89,7 +89,7 @@ def decode_audio(settings: Settings, db: Database, asset) -> Path:
         data = read_wem(settings, db, asset)
         out.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory() as td:
-            wem = Path(td) / f"{asset['wem_id']}.wem"
+            wem = Path(td) / f"{asset['name']}.wem"
             wem.write_bytes(data)
             tmp_out = Path(td) / "out.wav"
             r = subprocess.run(
@@ -119,9 +119,9 @@ def export_name(asset) -> str:
     if asset["kind"] == "image":
         name = _safe_part(asset["name"])
     else:
-        base = asset["note"].strip() or str(asset["wem_id"])
+        base = asset["note"].strip() or asset["name"]
         if asset["note"].strip():
-            base = f"{_safe_part(base)}_{asset['wem_id']}"
+            base = f"{_safe_part(base)}_{asset['name']}"
         name = f"{_safe_part(base)}.wav"
     return f"{folder}/{name}" if folder else name
 
