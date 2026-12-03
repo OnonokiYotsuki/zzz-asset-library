@@ -1,0 +1,141 @@
+"""素材库数据库（SQLite），存放在素材库目录里，随素材库一起搬家。
+
+不保存任何绝对路径：
+  sources.key   游戏内逻辑路径（Blocks/xxx.blk）
+  assets.file   相对素材库 assets/ 目录的路径
+"""
+from __future__ import annotations
+
+import sqlite3
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+CREATE TABLE IF NOT EXISTS sources (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,            -- blk | pck
+    location TEXT,                 -- Persistent | StreamingAssets
+    size INTEGER,
+    fingerprint TEXT,              -- 游戏清单里的哈希，或 大小+修改时间
+    done_fingerprint TEXT,         -- 上次成功处理时的指纹，相同则跳过
+    status TEXT DEFAULT 'pending', -- pending | done | error | removed
+    error TEXT,
+    asset_count INTEGER DEFAULT 0,
+    first_version TEXT,
+    updated_version TEXT,
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sources_status ON sources(kind, status);
+
+CREATE TABLE IF NOT EXISTS assets (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,            -- image | audio
+    uid TEXT NOT NULL UNIQUE,      -- 稳定标识：image:<容器>/<文件名>，audio:<语言>:<wem id>
+    name TEXT NOT NULL,
+    folder TEXT NOT NULL DEFAULT '', -- 浏览用的虚拟目录（图片是容器路径，音频是 语言/包名）
+    ext TEXT,
+    source_id INTEGER REFERENCES sources(id),
+    file TEXT,                     -- 图片：相对 assets/ 的路径
+    wem_id INTEGER,
+    bank_id INTEGER,
+    lang TEXT,
+    offset INTEGER,
+    length INTEGER,
+    size INTEGER,
+    width INTEGER,
+    height INTEGER,
+    first_version TEXT,
+    updated_version TEXT,
+    removed INTEGER NOT NULL DEFAULT 0,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_assets_kind_folder ON assets(kind, removed, folder);
+CREATE INDEX IF NOT EXISTS idx_assets_source ON assets(source_id);
+CREATE INDEX IF NOT EXISTS idx_assets_first_version ON assets(first_version);
+
+CREATE TABLE IF NOT EXISTS tags (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    color TEXT NOT NULL DEFAULT '#f5c400'
+);
+CREATE TABLE IF NOT EXISTS asset_tags (
+    asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (asset_id, tag_id)
+);
+CREATE INDEX IF NOT EXISTS idx_asset_tags_tag ON asset_tags(tag_id);
+
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY,
+    version TEXT,
+    kinds TEXT,
+    started_at TEXT DEFAULT (datetime('now')),
+    finished_at TEXT,
+    added INTEGER DEFAULT 0,
+    updated INTEGER DEFAULT 0,
+    removed INTEGER DEFAULT 0,
+    errors INTEGER DEFAULT 0,
+    status TEXT
+);
+"""
+
+
+class Database:
+    def __init__(self, path: Path):
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
+        self._write_lock = threading.RLock()
+        with self.connect() as c:
+            c.executescript(SCHEMA)
+
+    def connect(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            self._local.conn = conn
+        return conn
+
+    @contextmanager
+    def write(self):
+        with self._write_lock:
+            conn = self.connect()
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
+    def query(self, sql: str, params=()) -> list[sqlite3.Row]:
+        return self.connect().execute(sql, params).fetchall()
+
+    def one(self, sql: str, params=()):
+        return self.connect().execute(sql, params).fetchone()
+
+
+_db: Database | None = None
+_db_lock = threading.Lock()
+
+
+def get_db(library_path: Path) -> Database:
+    """按当前素材库目录打开数据库；目录改了就重新打开。"""
+    global _db
+    path = library_path / "library.db"
+    with _db_lock:
+        if _db is None or _db.path != path:
+            _db = Database(path)
+        return _db

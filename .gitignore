@@ -1,0 +1,10 @@
+# 运行时数据（各自电脑上生成）
+/data/
+/library/
+/exports/
+/tools/
+/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+web/node_modules/

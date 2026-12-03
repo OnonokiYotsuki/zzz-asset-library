@@ -1,0 +1,476 @@
+"""HTTP 接口 + 前端静态页面。"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from fastapi import Body, FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import __version__, gamefs, media, tools, unpack
+from . import settings as settings_mod
+from .db import get_db
+from .jobs import jobs
+
+app = FastAPI(title="ZZZ 素材库", version=__version__)
+WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
+
+
+def S():
+    return settings_mod.load()
+
+
+def DB():
+    return get_db(S().library_path)
+
+
+@app.exception_handler(media.MediaError)
+async def media_error(_req, exc: media.MediaError):
+    return JSONResponse({"detail": str(exc)}, status_code=422)
+
+
+# ------------------------------------------------------------------ 设置
+
+@app.get("/api/settings")
+def get_settings():
+    return settings_mod.as_dict()
+
+
+@app.put("/api/settings")
+def put_settings(data: dict = Body(...)):
+    if jobs.busy() and data.get("library_dir") not in (None, S().library_dir):
+        raise HTTPException(409, "任务运行中，不能修改素材库目录")
+    settings_mod.save(data)
+    return settings_mod.as_dict()
+
+
+@app.get("/api/settings/check")
+def check_settings():
+    s = S()
+    data_dir = gamefs.find_data_dir(s.game_dir)
+    game = {"ok": bool(data_dir), "message": str(data_dir) if data_dir else "没找到 ZenlessZoneZero_Data/StreamingAssets"}
+    version = unpack.current_version(s, data_dir)
+    lib_ok, lib_msg = True, str(s.library_path)
+    try:
+        s.library_path.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        lib_ok, lib_msg = False, str(e)
+    a_ok, a_msg = tools.check_animestudio(s.animestudio_path)
+    v_ok, v_msg = tools.check_vgmstream(s.vgmstream_path)
+    return {
+        "game": game,
+        "version": version,
+        "library": {"ok": lib_ok, "message": lib_msg},
+        "export": {"ok": True, "message": str(s.export_path)},
+        "animestudio": {"ok": a_ok, "message": a_msg},
+        "vgmstream": {"ok": v_ok, "message": v_msg},
+    }
+
+
+@app.post("/api/tools/install")
+def install_tools(data: dict = Body(...)):
+    ids = [t for t in data.get("tools", []) if t in tools.TOOLS]
+    if not ids:
+        raise HTTPException(400, "没有选择工具")
+    try:
+        job = jobs.start("tools", "下载工具", lambda j: tools.install(j, ids))
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
+    return job.to_dict()
+
+
+# ------------------------------------------------------------------ 任务
+
+@app.get("/api/job")
+def get_job():
+    return jobs.current.to_dict() if jobs.current else None
+
+
+@app.post("/api/job/unpack")
+def start_unpack(data: dict = Body(default={})):
+    kinds = [k for k in data.get("kinds", ["image", "audio"]) if k in ("image", "audio")]
+    if not kinds:
+        raise HTTPException(400, "请至少选择一种素材")
+    s = S()
+    retry = bool(data.get("retry_errors", True))
+    if data.get("force") and not jobs.busy():
+        with DB().write() as c:
+            for k in kinds:
+                c.execute(
+                    "UPDATE sources SET status='pending' WHERE kind=? AND status<>'removed'", ("blk" if k == "image" else "pck",)
+                )
+    try:
+        job = jobs.start("unpack", "解包", lambda j: unpack.run_unpack(j, s, kinds, retry))
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
+    return job.to_dict()
+
+
+@app.post("/api/job/cancel")
+def cancel_job():
+    if jobs.busy():
+        jobs.current.cancel()
+    return get_job()
+
+
+@app.get("/api/sources/summary")
+def sources_summary():
+    db = DB()
+    rows = db.query("SELECT kind, status, COUNT(*) n FROM sources GROUP BY kind, status")
+    out: dict = {}
+    for r in rows:
+        out.setdefault(r["kind"], {})[r["status"]] = r["n"]
+    errors = [dict(r) for r in db.query("SELECT key, error FROM sources WHERE status='error' ORDER BY key LIMIT 50")]
+    runs = [dict(r) for r in db.query("SELECT * FROM runs ORDER BY id DESC LIMIT 10")]
+    return {"counts": out, "errors": errors, "runs": runs}
+
+
+# ------------------------------------------------------------------ 素材
+
+def _tags_for(db, ids: list[int]) -> dict[int, list[dict]]:
+    out: dict[int, list[dict]] = {i: [] for i in ids}
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        for r in db.query(
+            f"SELECT at.asset_id, t.id, t.name, t.color FROM asset_tags at JOIN tags t ON t.id=at.tag_id"
+            f" WHERE at.asset_id IN ({','.join('?' * len(chunk))}) ORDER BY t.name",
+            chunk,
+        ):
+            out[r["asset_id"]].append({"id": r["id"], "name": r["name"], "color": r["color"]})
+    return out
+
+
+ASSET_FIELDS = (
+    "id, kind, name, folder, ext, file, wem_id, bank_id, lang, size, width, height,"
+    " first_version, updated_version, removed, favorite, note, source_id"
+)
+
+
+def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed):
+    where, params = ["kind=?"], [kind]
+    where.append("removed=1" if removed else "removed=0")
+    if q:
+        for word in q.split():
+            like = f"%{word}%"
+            where.append("(name LIKE ? OR folder LIKE ? OR note LIKE ?)")
+            params += [like, like, like]
+    if folder:
+        where.append("(folder=? OR folder LIKE ?)")
+        params += [folder, folder.rstrip("/") + "/%"]
+    if tag:
+        where.append("id IN (SELECT asset_id FROM asset_tags WHERE tag_id=?)")
+        params.append(tag)
+    if fav:
+        where.append("favorite=1")
+    if new_in:
+        where.append("first_version=?")
+        params.append(new_in)
+    if updated_in:
+        where.append("updated_version=? AND first_version<>?")
+        params += [updated_in, updated_in]
+    return " AND ".join(where), params
+
+
+SORTS = {
+    "name": "name COLLATE NOCASE, id",
+    "folder": "folder, name COLLATE NOCASE",
+    "newest": "id DESC",
+    "size": "size DESC",
+    "area": "(COALESCE(width,0)*COALESCE(height,0)) DESC",
+}
+
+
+def _order(kind: str, sort: str) -> str:
+    order = SORTS.get(sort, SORTS["folder"])
+    if kind == "audio":
+        order = order.replace("name COLLATE NOCASE", "wem_id")
+    return order
+
+
+@app.get("/api/assets")
+def list_assets(
+    kind: str = "image",
+    q: str = "",
+    folder: str = "",
+    tag: int | None = None,
+    fav: bool = False,
+    new_in: str = "",
+    updated_in: str = "",
+    removed: bool = False,
+    sort: str = "folder",
+    offset: int = 0,
+    limit: int = Query(100, le=500),
+):
+    db = DB()
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed)
+    total = db.one(f"SELECT COUNT(*) n FROM assets WHERE {where}", params)["n"]
+    rows = db.query(
+        f"SELECT {ASSET_FIELDS} FROM assets WHERE {where} ORDER BY {_order(kind, sort)} LIMIT ? OFFSET ?",
+        (*params, limit, offset),
+    )
+    items = [dict(r) for r in rows]
+    tags = _tags_for(db, [i["id"] for i in items])
+    for i in items:
+        i["tags"] = tags[i["id"]]
+    return {"total": total, "items": items}
+
+
+@app.get("/api/assets/ids")
+def list_asset_ids(
+    kind: str = "image",
+    q: str = "",
+    folder: str = "",
+    tag: int | None = None,
+    fav: bool = False,
+    new_in: str = "",
+    updated_in: str = "",
+    removed: bool = False,
+):
+    """当前筛选条件下的全部 id，用于“全选”。"""
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed)
+    return [r["id"] for r in DB().query(f"SELECT id FROM assets WHERE {where} LIMIT 200000", params)]
+
+
+@app.get("/api/folders")
+def folders(kind: str = "image"):
+    rows = DB().query("SELECT folder, COUNT(*) n FROM assets WHERE kind=? AND removed=0 GROUP BY folder", (kind,))
+    return [{"path": r["folder"], "count": r["n"]} for r in rows]
+
+
+@app.get("/api/stats")
+def stats(kind: str = "image"):
+    db = DB()
+    counts = {r["kind"]: r["n"] for r in db.query("SELECT kind, COUNT(*) n FROM assets WHERE removed=0 GROUP BY kind")}
+    baseline = db.one("SELECT value FROM meta WHERE key='baseline_version'")
+    versions = [
+        {"version": r["v"], "added": r["n"]}
+        for r in db.query(
+            "SELECT first_version v, COUNT(*) n FROM assets WHERE kind=? GROUP BY first_version ORDER BY first_version DESC", (kind,)
+        )
+    ]
+    favs = db.one("SELECT COUNT(*) n FROM assets WHERE favorite=1 AND removed=0 AND kind=?", (kind,))["n"]
+    return {
+        "counts": counts,
+        "favorites": favs,
+        "baseline": baseline["value"] if baseline else None,
+        "versions": versions,
+        "library": str(S().library_path),
+    }
+
+
+def _get_asset(asset_id: int):
+    row = DB().one("SELECT * FROM assets WHERE id=?", (asset_id,))
+    if not row:
+        raise HTTPException(404, "素材不存在")
+    return row
+
+
+@app.get("/api/assets/{asset_id}")
+def get_asset(asset_id: int):
+    db = DB()
+    a = dict(_get_asset(asset_id))
+    src = db.one("SELECT key, location, first_version, updated_version FROM sources WHERE id=?", (a["source_id"],))
+    a["source"] = dict(src) if src else None
+    a["tags"] = _tags_for(db, [asset_id])[asset_id]
+    a["export_name"] = media.export_name(a)
+    return a
+
+
+@app.patch("/api/assets/{asset_id}")
+def patch_asset(asset_id: int, data: dict = Body(...)):
+    _get_asset(asset_id)
+    sets, params = [], []
+    if "favorite" in data:
+        sets.append("favorite=?")
+        params.append(1 if data["favorite"] else 0)
+    if "note" in data:
+        sets.append("note=?")
+        params.append(str(data["note"])[:500])
+    if sets:
+        with DB().write() as c:
+            c.execute(f"UPDATE assets SET {','.join(sets)} WHERE id=?", (*params, asset_id))
+    return get_asset(asset_id)
+
+
+@app.post("/api/assets/batch")
+def batch_assets(data: dict = Body(...)):
+    """批量：收藏/取消收藏、加标签、去标签。"""
+    ids = [int(i) for i in data.get("ids", [])]
+    if not ids:
+        raise HTTPException(400, "没有选择素材")
+    db = DB()
+    with db.write() as c:
+        add_ids = []
+        for name in data.get("add_tags", []):
+            name = str(name).strip()
+            if not name:
+                continue
+            c.execute("INSERT OR IGNORE INTO tags(name) VALUES (?)", (name,))
+            add_ids.append(c.execute("SELECT id FROM tags WHERE name=?", (name,)).fetchone()["id"])
+        add_ids += [int(t) for t in data.get("add_tag_ids", [])]
+        for tid in add_ids:
+            c.executemany("INSERT OR IGNORE INTO asset_tags(asset_id, tag_id) VALUES (?,?)", [(i, tid) for i in ids])
+        for tid in data.get("remove_tag_ids", []):
+            c.executemany("DELETE FROM asset_tags WHERE asset_id=? AND tag_id=?", [(i, int(tid)) for i in ids])
+        if "favorite" in data:
+            for k in range(0, len(ids), 500):
+                chunk = ids[k:k + 500]
+                c.execute(
+                    f"UPDATE assets SET favorite=? WHERE id IN ({','.join('?' * len(chunk))})",
+                    (1 if data["favorite"] else 0, *chunk),
+                )
+    return {"ok": True, "count": len(ids)}
+
+
+@app.get("/api/assets/{asset_id}/thumb")
+def asset_thumb(asset_id: int):
+    a = _get_asset(asset_id)
+    if a["kind"] != "image":
+        raise HTTPException(400, "不是图片")
+    return FileResponse(media.thumbnail(S(), a), headers={"Cache-Control": "max-age=86400"})
+
+
+@app.get("/api/assets/{asset_id}/file")
+def asset_file(asset_id: int, download: bool = False):
+    a = _get_asset(asset_id)
+    s = S()
+    if a["kind"] == "image":
+        path = media.image_file(s, a)
+    else:
+        path = media.decode_audio(s, DB(), a)
+    name = media.export_name(a).split("/")[-1]
+    return FileResponse(path, filename=name if download else None, content_disposition_type="attachment" if download else "inline")
+
+
+# ------------------------------------------------------------------ 标签
+
+@app.get("/api/tags")
+def list_tags(kind: str = ""):
+    cond = "AND a.kind=?" if kind else ""
+    return [
+        dict(r)
+        for r in DB().query(
+            "SELECT t.id, t.name, t.color, COUNT(a.id) n FROM tags t LEFT JOIN asset_tags at ON at.tag_id=t.id"
+            f" LEFT JOIN assets a ON a.id=at.asset_id AND a.removed=0 {cond} GROUP BY t.id ORDER BY t.name",
+            (kind,) if kind else (),
+        )
+    ]
+
+
+@app.post("/api/tags")
+def create_tag(data: dict = Body(...)):
+    name = str(data.get("name", "")).strip()
+    if not name:
+        raise HTTPException(400, "标签名不能为空")
+    with DB().write() as c:
+        c.execute("INSERT OR IGNORE INTO tags(name, color) VALUES (?, ?)", (name, data.get("color") or "#f5c400"))
+    return list_tags()
+
+
+@app.patch("/api/tags/{tag_id}")
+def update_tag(tag_id: int, data: dict = Body(...)):
+    with DB().write() as c:
+        if data.get("name"):
+            try:
+                c.execute("UPDATE tags SET name=? WHERE id=?", (str(data["name"]).strip(), tag_id))
+            except Exception as e:  # noqa: BLE001
+                raise HTTPException(409, "已有同名标签") from e
+        if data.get("color"):
+            c.execute("UPDATE tags SET color=? WHERE id=?", (data["color"], tag_id))
+    return list_tags()
+
+
+@app.delete("/api/tags/{tag_id}")
+def delete_tag(tag_id: int):
+    with DB().write() as c:
+        c.execute("DELETE FROM tags WHERE id=?", (tag_id,))
+    return list_tags()
+
+
+# ------------------------------------------------------------------ 导出
+
+def _assets_by_ids(ids: list[int]):
+    db = DB()
+    out = []
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        out += db.query(f"SELECT * FROM assets WHERE id IN ({','.join('?' * len(chunk))})", chunk)
+    return out
+
+
+@app.post("/api/export/folder")
+def export_folder(data: dict = Body(...)):
+    ids = [int(i) for i in data.get("ids", [])]
+    if not ids:
+        raise HTTPException(400, "没有选择素材")
+    s = S()
+    assets = _assets_by_ids(ids)
+    if len(assets) <= 50:
+        return media.export_to_folder(s, DB(), assets)
+
+    def run(job):
+        job.set_phase(f"导出 {len(assets)} 个素材到 {s.export_path}", len(assets))
+        res = media.export_to_folder(s, DB(), assets, progress=lambda: (job.check(), job.step()))
+        job.stats["export"] = {"ok": res["ok"], "failed": len(res["failed"]), "target": res["target"]}
+        job.info(f"导出完成：成功 {res['ok']}，失败 {len(res['failed'])}")
+
+    try:
+        job = jobs.start("export", "导出到文件夹", run)
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
+    return {"job": job.to_dict()}
+
+
+@app.post("/api/export/zip")
+def export_zip(data: dict = Body(...)):
+    ids = [int(i) for i in data.get("ids", [])]
+    if not ids:
+        raise HTTPException(400, "没有选择素材")
+    if len(ids) > 5000:
+        raise HTTPException(400, "一次最多打包 5000 个，请用“导出到文件夹”")
+    path, res = media.export_zip(S(), DB(), _assets_by_ids(ids))
+    if res["ok"] == 0:
+        raise HTTPException(422, "全部导出失败：" + (res["failed"][0]["error"] if res["failed"] else ""))
+    return FileResponse(path, filename="zzz_assets.zip", headers={"X-Export-Failed": str(len(res["failed"]))})
+
+
+@app.post("/api/open-folder")
+def open_folder(data: dict = Body(...)):
+    """在资源管理器里打开导出目录或素材所在目录（仅 Windows）。"""
+    s = S()
+    which = data.get("which", "export")
+    if which == "export":
+        p = s.export_path
+    elif which == "asset":
+        a = _get_asset(int(data["id"]))
+        p = media.image_file(s, a) if a["kind"] == "image" else s.export_path
+    else:
+        p = s.library_path
+    p.mkdir(parents=True, exist_ok=True) if which != "asset" else None
+    if os.name == "nt":
+        import subprocess
+
+        if p.is_file():
+            subprocess.Popen(["explorer", "/select,", str(p)])
+        else:
+            os.startfile(str(p))  # noqa: S606
+    return {"path": str(p)}
+
+
+# ------------------------------------------------------------------ 前端
+
+if WEB_DIST.is_dir():
+    app.mount("/assets", StaticFiles(directory=WEB_DIST / "assets"), name="web-assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        f = WEB_DIST / path
+        if path and f.is_file() and WEB_DIST in f.resolve().parents:
+            return FileResponse(f)
+        return FileResponse(WEB_DIST / "index.html")
+else:
+
+    @app.get("/", include_in_schema=False)
+    def no_web():
+        return JSONResponse({"detail": "前端还没构建：请在 web 目录运行 npm install && npm run build"}, status_code=503)

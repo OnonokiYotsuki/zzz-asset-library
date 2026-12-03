@@ -1,0 +1,85 @@
+# ZZZ 素材库
+
+在自己电脑上解包并管理《绝区零》的图片和音频素材：浏览、搜索、预览、试听、打标签、收藏、批量导出。游戏更新后只处理变化的文件，并能看到每个版本新增了哪些素材。
+
+> 仅供个人学习和二次创作参考。素材版权归原作者所有。
+
+## 功能
+
+- **图片**：贴图、立绘、图标、CG 等（Texture2D / Sprite），按游戏内的资源路径分目录浏览，缩略图网格，点开看原图。
+- **音频**：语音、音乐、音效。只建索引不预先解码，点播放时才解码并缓存，省时间也省硬盘。
+- **搜索和筛选**：按名称、路径、备注搜索；按目录、标签、收藏、“某版本新增 / 有改动”筛选。
+- **管理**：标签（可改名、换颜色）、收藏、备注名（导出时用作文件名）。支持多选，Ctrl/Shift 点选，“全选当前筛选结果”。
+- **导出**：导出到文件夹（保持目录结构）或打包成 zip 下载。
+- **增量更新**：读取游戏自带的资源清单判断哪些文件变了，没变的跳过。中途关掉也没关系，下次接着做。
+- **路径不绑定**：所有路径都在“设置”里，素材库只存相对路径。换游戏安装位置、把素材库搬到别的盘，改设置即可，标签和收藏都保留。
+
+## 使用
+
+需要 Windows 和 [Python 3.10+](https://www.python.org/downloads/)（安装时勾选 “Add python.exe to PATH”）。
+
+1. 双击 `start.bat`。第一次会自动装好依赖，然后在浏览器打开 <http://127.0.0.1:8765>。
+2. 进入 **设置**：
+   - 填游戏目录，例如 `E:\SteamLibrary\steamapps\common\Zenless Zone Zero`（启动器目录、游戏目录或 `ZenlessZoneZero_Data` 都可以）。
+   - 点 **一键下载两个工具**，会把 AnimeStudio 和 vgmstream 下载到 `tools/`。
+   - AnimeStudio 需要 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)，检测提示缺少时安装一下。
+   - 点 **保存并检测**，几项都显示 ✓ 就可以了。
+3. 进入 **解包**，勾选图片 / 音频，点 **开始解包**。
+   - 音频几分钟就能建好索引。
+   - 图片第一次要处理约 1 万个 `.blk` 文件，比较久。只想要 UI、头像、图标的话，可以在设置里填“只解包这些路径”，例如 `NapResources/UI`。
+4. 回到 **素材库** 浏览。
+
+游戏更新后，再到“解包”页点一次 **检查更新并解包** 即可。
+
+## 文件放在哪里
+
+| 位置 | 内容 |
+|---|---|
+| `data/settings.json` | 设置 |
+| `library/`（可在设置里改） | `library.db` 数据库、`assets/` 解出的图片、`cache/` 缩略图和解码后的音频 |
+| `exports/`（可在设置里改） | “导出到文件夹”的结果 |
+| `tools/` | 下载的 AnimeStudio、vgmstream |
+
+整个素材库目录可以直接复制到别的地方，在设置里改一下路径就能继续用。
+
+## 工作原理
+
+- 游戏资源在 `ZenlessZoneZero_Data/StreamingAssets`（安装包自带）和 `Persistent`（更新下载的，优先）。`Persistent/res_version_persist`、`audio_version_persist` 是当前版本的完整文件清单，带每个文件的哈希，用来判断文件有没有变。
+- 图片：对每个 `.blk` 调用 [AnimeStudio](https://github.com/Escartem/AnimeStudio) 命令行（`--game ZZZ --types Texture2D Sprite --group_assets ByContainer`），导出的 PNG 按资源路径存进素材库。
+- 音频：自己解析 Wwise 的 `.pck`（AKPK）和其中内嵌的 `.bnk`，记录每个 `.wem` 的位置。播放或导出时截出这段数据，用 [vgmstream](https://github.com/vgmstream/vgmstream) 转成 wav 并缓存。音频暂时只有 Wwise ID，没有可读的名字，可以用备注名自己命名。
+- 素材用稳定标识关联标签和收藏：图片是“资源路径/文件名”，音频是“语言 + Wwise ID”。游戏更新替换了文件，标签也不会丢；游戏里删掉的素材会标记为“已移除”，勾选“显示已移除”能看到。
+
+## 开发
+
+```bash
+pip install -r requirements.txt pytest httpx
+python -m pytest tests            # 后端测试（用假的 AnimeStudio）
+python server/run.py --no-browser # 后端 http://127.0.0.1:8765
+
+cd web && npm install
+npm run dev                       # 前端开发服务器，/api 代理到 8765
+npm run build                     # 构建到 web/dist（已提交到仓库，用户不需要装 Node）
+```
+
+目录结构：
+
+```
+server/zzzlib/
+  app.py       HTTP 接口
+  settings.py  设置
+  db.py        SQLite 结构
+  gamefs.py    找游戏目录、读资源清单
+  unpack.py    扫描、增量解包、写库
+  akpk.py      Wwise .pck / .bnk 解析
+  media.py     缩略图、音频解码、导出
+  tools.py     下载和检测外部工具
+  jobs.py      后台任务
+web/src/       Vue 3 + Naive UI 前端
+tests/         测试
+```
+
+## 后续计划
+
+- 视频（`.usm` 过场动画）
+- 音频事件名 / 语音文本对应
+- 图片去重、相似图查找

@@ -1,0 +1,522 @@
+<template>
+  <div class="lib">
+    <!-- 左侧：类型、筛选、目录 -->
+    <aside class="side">
+      <div class="kinds">
+        <button :class="{ on: kind === 'image' }" @click="setKind('image')">
+          图片 <span>{{ counts.image || 0 }}</span>
+        </button>
+        <button :class="{ on: kind === 'audio' }" @click="setKind('audio')">
+          音频 <span>{{ counts.audio || 0 }}</span>
+        </button>
+      </div>
+
+      <div class="section">
+        <div class="item" :class="{ on: isAll }" @click="resetFilters()">全部</div>
+        <div class="item" :class="{ on: fav }" @click="resetFilters(); fav = true">
+          ★ 收藏 <span class="dim">{{ stats.favorites || 0 }}</span>
+        </div>
+      </div>
+
+      <div class="section" v-if="newVersions.length">
+        <div class="title">版本新增</div>
+        <div
+          v-for="v in newVersions" :key="v.version" class="item"
+          :class="{ on: newIn === v.version }" @click="resetFilters(); newIn = v.version"
+        >
+          {{ v.version }} 新增 <span class="dim">{{ v.added }}</span>
+        </div>
+        <div
+          v-for="v in newVersions" :key="'u' + v.version" class="item"
+          :class="{ on: updatedIn === v.version }" @click="resetFilters(); updatedIn = v.version"
+        >
+          {{ v.version }} 有改动
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="title">
+          标签
+          <n-button text size="tiny" @click="manageTags = true">管理</n-button>
+        </div>
+        <div
+          v-for="t in tags" :key="t.id" class="item"
+          :class="{ on: tag === t.id }" @click="resetFilters(); tag = t.id"
+        >
+          <i class="dot" :style="{ background: t.color }"></i>{{ t.name }} <span class="dim">{{ t.n }}</span>
+        </div>
+        <div v-if="!tags.length" class="dim hint">选中素材后可以打标签</div>
+      </div>
+
+      <div class="section tree">
+        <div class="title">目录</div>
+        <FolderTree :kind="kind" :reload-key="reloadKey" v-model="folder" />
+      </div>
+    </aside>
+
+    <!-- 右侧：工具栏 + 网格 -->
+    <section class="content">
+      <div class="toolbar">
+        <n-input
+          v-model:value="qInput" clearable round placeholder="搜索名称、路径、备注（空格分隔多个关键词）"
+          style="max-width: 420px"
+        >
+          <template #prefix>🔍</template>
+        </n-input>
+        <n-select v-model:value="sort" :options="sortOptions" style="width: 140px" size="medium" />
+        <n-checkbox v-model:checked="showRemoved">显示已移除</n-checkbox>
+        <span class="dim count">{{ total }} 个</span>
+        <span v-if="folder" class="crumb">
+          📁 {{ folder }} <n-button text size="tiny" @click="folder = ''">✕</n-button>
+        </span>
+        <div class="spacer"></div>
+        <n-button size="small" :type="selectMode ? 'primary' : 'default'" @click="toggleSelectMode">
+          {{ selectMode ? '退出多选' : '多选' }}
+        </n-button>
+      </div>
+
+      <div v-if="selected.size" class="batch">
+        <span>已选 <b>{{ selected.size }}</b> 个</span>
+        <n-button size="small" @click="selectAllFiltered" :loading="selectingAll">全选当前筛选（{{ total }}）</n-button>
+        <n-button size="small" @click="selected = new Set()">清空</n-button>
+        <div class="spacer"></div>
+        <n-button size="small" @click="tagDialog = true">打标签</n-button>
+        <n-button size="small" @click="batchFav(true)">★ 收藏</n-button>
+        <n-button size="small" @click="batchFav(false)">取消收藏</n-button>
+        <n-button size="small" type="primary" @click="exportFolder([...selected])">导出到文件夹</n-button>
+        <n-button size="small" @click="exportZip([...selected])" :loading="zipping">打包下载</n-button>
+      </div>
+
+      <div class="scroller" ref="scroller">
+        <div v-if="!loading && !items.length" class="empty">
+          <template v-if="!counts.image && !counts.audio">
+            <p>素材库还是空的。</p>
+            <p class="dim">先到 <router-link to="/settings">设置</router-link> 填好游戏路径和工具，再去 <router-link to="/unpack">解包</router-link>。</p>
+          </template>
+          <p v-else class="dim">没有符合条件的素材</p>
+        </div>
+
+        <!-- 图片网格 -->
+        <div v-if="kind === 'image'" class="grid">
+          <div
+            v-for="a in items" :key="a.id" class="card"
+            :class="{ sel: selected.has(a.id), removed: a.removed }"
+            @click="onClick(a, $event)"
+          >
+            <div class="thumb checker">
+              <img :src="`/api/assets/${a.id}/thumb`" loading="lazy" :alt="a.name" />
+              <span v-if="a.favorite" class="fav">★</span>
+              <span v-if="selectMode || selected.size" class="check">{{ selected.has(a.id) ? '✓' : '' }}</span>
+            </div>
+            <div class="meta">
+              <div class="name ellipsis" :title="a.name">{{ a.note || a.name }}</div>
+              <div class="sub dim">
+                {{ a.width }}×{{ a.height }}
+                <i v-for="t in a.tags" :key="t.id" class="dot" :style="{ background: t.color }" :title="t.name"></i>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 音频列表 -->
+        <div v-else class="alist">
+          <div
+            v-for="a in items" :key="a.id" class="arow"
+            :class="{ sel: selected.has(a.id), playing: playingId === a.id, removed: a.removed }"
+            @click="onClick(a, $event)"
+          >
+            <button class="play" @click.stop="togglePlay(a)">
+              <n-spin v-if="loadingAudio === a.id" :size="14" />
+              <template v-else>{{ playingId === a.id ? '❚❚' : '▶' }}</template>
+            </button>
+            <span class="check" :style="{ visibility: selectMode || selected.size ? 'visible' : 'hidden' }">{{ selected.has(a.id) ? '✓' : '' }}</span>
+            <span class="aname ellipsis">
+              <span v-if="a.favorite" class="star">★</span>
+              <b v-if="a.note">{{ a.note }}</b>
+              <span class="mono" :class="{ dim: a.note }">{{ a.wem_id }}</span>
+            </span>
+            <span class="afolder dim ellipsis">{{ a.folder }}</span>
+            <span class="atags">
+              <n-tag v-for="t in a.tags" :key="t.id" size="tiny" round :color="{ color: t.color + '33', textColor: t.color, borderColor: t.color }">{{ t.name }}</n-tag>
+            </span>
+            <span class="asize dim">{{ formatSize(a.size) }}</span>
+          </div>
+        </div>
+
+        <div ref="sentinel" class="sentinel">
+          <n-spin v-if="loading" size="small" />
+        </div>
+      </div>
+    </section>
+
+    <AssetDetail
+      v-model:id="detailId" :tags="tags" @changed="onDetailChanged" @tags-changed="loadTags"
+      @play="togglePlay" :playing-id="playingId"
+    />
+
+    <audio ref="player" @ended="playingId = null" @pause="onPause" />
+
+    <!-- 批量打标签 -->
+    <n-modal v-model:show="tagDialog" preset="card" title="给选中素材打标签" style="width: 420px">
+      <n-select
+        v-model:value="batchTags" multiple filterable tag :options="tagOptions"
+        placeholder="选择已有标签，或输入新标签后回车"
+      />
+      <template #footer>
+        <n-space justify="end">
+          <n-button @click="applyBatchTags('remove')" :disabled="!batchTags.length">从选中素材移除这些标签</n-button>
+          <n-button type="primary" @click="applyBatchTags('add')" :disabled="!batchTags.length">添加</n-button>
+        </n-space>
+      </template>
+    </n-modal>
+
+    <TagManager v-model:show="manageTags" :tags="tags" @changed="loadTags(); reload()" />
+  </div>
+</template>
+
+<script setup>
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { NButton, NCheckbox, NInput, NModal, NSelect, NSpace, NSpin, NTag, useMessage } from 'naive-ui'
+import { api, downloadZip, formatSize } from '../api'
+import FolderTree from '../components/FolderTree.vue'
+import AssetDetail from '../components/AssetDetail.vue'
+import TagManager from '../components/TagManager.vue'
+
+const msg = useMessage()
+const PAGE = 120
+
+const kind = ref(localStorage.getItem('zzz.kind') || 'image')
+const qInput = ref('')
+const q = ref('')
+const folder = ref('')
+const tag = ref(null)
+const fav = ref(false)
+const newIn = ref('')
+const updatedIn = ref('')
+const showRemoved = ref(false)
+const sort = ref('folder')
+const sortOptions = [
+  { label: '按目录', value: 'folder' },
+  { label: '按名称', value: 'name' },
+  { label: '最新入库', value: 'newest' },
+  { label: '文件大小', value: 'size' },
+  { label: '图片尺寸', value: 'area' },
+]
+
+const items = ref([])
+const total = ref(0)
+const loading = ref(false)
+const done = ref(false)
+const stats = ref({})
+const counts = computed(() => stats.value.counts || {})
+const tags = ref([])
+const reloadKey = ref(0)
+
+const selectMode = ref(false)
+const selected = ref(new Set())
+const selectingAll = ref(false)
+const lastClicked = ref(null)
+const detailId = ref(null)
+const tagDialog = ref(false)
+const batchTags = ref([])
+const manageTags = ref(false)
+const zipping = ref(false)
+
+const scroller = ref(null)
+const sentinel = ref(null)
+
+const isAll = computed(() => !fav.value && !tag.value && !newIn.value && !updatedIn.value)
+const newVersions = computed(() => (stats.value.versions || []).filter((v) => v.version !== stats.value.baseline))
+const tagOptions = computed(() => tags.value.map((t) => ({ label: t.name, value: t.name })))
+
+function filters() {
+  return {
+    kind: kind.value, q: q.value, folder: folder.value, tag: tag.value, fav: fav.value,
+    new_in: newIn.value, updated_in: updatedIn.value, removed: showRemoved.value,
+  }
+}
+
+function resetFilters() {
+  fav.value = false; tag.value = null; newIn.value = ''; updatedIn.value = ''
+}
+
+function setKind(k) {
+  if (kind.value === k) return
+  kind.value = k
+  localStorage.setItem('zzz.kind', k)
+  folder.value = ''
+  selected.value = new Set()
+}
+
+let loadToken = 0
+async function reload() {
+  const token = ++loadToken
+  items.value = []
+  done.value = false
+  loading.value = false
+  if (scroller.value) scroller.value.scrollTop = 0
+  await loadMore(token)
+}
+
+async function loadMore(token = loadToken) {
+  if (loading.value || done.value) return
+  loading.value = true
+  try {
+    const r = await api.get('/api/assets', { ...filters(), sort: sort.value, offset: items.value.length, limit: PAGE })
+    if (token !== loadToken) return
+    items.value.push(...r.items)
+    total.value = r.total
+    done.value = items.value.length >= r.total
+  } catch (e) {
+    msg.error('加载失败：' + e.message)
+    done.value = true
+  } finally {
+    if (token === loadToken) loading.value = false
+  }
+  await nextTick()
+  // 页面还没铺满就继续加载
+  if (token === loadToken && !done.value && sentinel.value && scroller.value) {
+    const r = sentinel.value.getBoundingClientRect()
+    if (r.top < scroller.value.getBoundingClientRect().bottom + 400) loadMore(token)
+  }
+}
+
+async function loadStats() {
+  try { stats.value = await api.get('/api/stats', { kind: kind.value }) } catch {}
+}
+async function loadTags() {
+  try { tags.value = await api.get('/api/tags', { kind: kind.value }) } catch {}
+}
+
+let qTimer
+watch(qInput, (v) => { clearTimeout(qTimer); qTimer = setTimeout(() => (q.value = v.trim()), 300) })
+watch([kind, q, folder, tag, fav, newIn, updatedIn, showRemoved, sort], reload)
+watch(kind, () => { loadStats(); loadTags() })
+
+// ---- 选择
+function toggleSelectMode() {
+  selectMode.value = !selectMode.value
+  if (!selectMode.value) selected.value = new Set()
+}
+function onClick(a, ev) {
+  const multi = selectMode.value || ev.ctrlKey || ev.metaKey || ev.shiftKey || selected.value.size > 0
+  if (!multi) {
+    detailId.value = a.id
+    return
+  }
+  const s = new Set(selected.value)
+  if (ev.shiftKey && lastClicked.value != null) {
+    const ids = items.value.map((x) => x.id)
+    const i1 = ids.indexOf(lastClicked.value), i2 = ids.indexOf(a.id)
+    if (i1 >= 0 && i2 >= 0) {
+      const [lo, hi] = i1 < i2 ? [i1, i2] : [i2, i1]
+      for (let i = lo; i <= hi; i++) s.add(ids[i])
+    }
+  } else if (s.has(a.id)) s.delete(a.id)
+  else s.add(a.id)
+  lastClicked.value = a.id
+  selected.value = s
+}
+async function selectAllFiltered() {
+  selectingAll.value = true
+  try {
+    const ids = await api.get('/api/assets/ids', filters())
+    selected.value = new Set(ids)
+  } finally {
+    selectingAll.value = false
+  }
+}
+
+// ---- 批量操作
+async function batchFav(v) {
+  await api.post('/api/assets/batch', { ids: [...selected.value], favorite: v })
+  items.value.forEach((a) => { if (selected.value.has(a.id)) a.favorite = v ? 1 : 0 })
+  msg.success(v ? '已收藏' : '已取消收藏')
+  loadStats()
+}
+async function applyBatchTags(mode) {
+  const ids = [...selected.value]
+  if (mode === 'add') {
+    await api.post('/api/assets/batch', { ids, add_tags: batchTags.value })
+  } else {
+    const byName = Object.fromEntries(tags.value.map((t) => [t.name, t.id]))
+    await api.post('/api/assets/batch', { ids, remove_tag_ids: batchTags.value.map((n) => byName[n]).filter(Boolean) })
+  }
+  tagDialog.value = false
+  batchTags.value = []
+  await loadTags()
+  refreshTagsOfVisible()
+  msg.success('标签已更新')
+}
+async function refreshTagsOfVisible() {
+  // 只刷新当前已加载的条目，不打乱滚动位置
+  const r = await api.get('/api/assets', { ...filters(), sort: sort.value, offset: 0, limit: Math.min(500, items.value.length || PAGE) })
+  const map = Object.fromEntries(r.items.map((x) => [x.id, x]))
+  items.value.forEach((a) => { if (map[a.id]) { a.tags = map[a.id].tags; a.favorite = map[a.id].favorite } })
+}
+async function exportFolder(ids) {
+  try {
+    const r = await api.post('/api/export/folder', { ids })
+    if (r.job) msg.info('导出任务已开始，可以在顶部看到进度')
+    else if (r.failed.length) msg.warning(`导出 ${r.ok} 个，失败 ${r.failed.length} 个：${r.failed[0].error}`)
+    else msg.success(`已导出 ${r.ok} 个到 ${r.target}`)
+  } catch (e) {
+    msg.error('导出失败：' + e.message)
+  }
+}
+async function exportZip(ids) {
+  zipping.value = true
+  try {
+    const failed = await downloadZip(ids)
+    if (failed) msg.warning(`有 ${failed} 个素材没能打包`)
+  } catch (e) {
+    msg.error('打包失败：' + e.message)
+  } finally {
+    zipping.value = false
+  }
+}
+
+// ---- 详情回写
+function onDetailChanged(a) {
+  const it = items.value.find((x) => x.id === a.id)
+  if (it) Object.assign(it, { favorite: a.favorite, note: a.note, tags: a.tags })
+  loadStats()
+}
+
+// ---- 音频播放
+const player = ref(null)
+const playingId = ref(null)
+const loadingAudio = ref(null)
+async function togglePlay(a) {
+  const el = player.value
+  if (playingId.value === a.id) {
+    el.pause()
+    playingId.value = null
+    return
+  }
+  loadingAudio.value = a.id
+  try {
+    // 先请求一次，确保解码成功（失败时能拿到错误信息）
+    const url = `/api/assets/${a.id}/file`
+    const r = await fetch(url, { method: 'GET' })
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}))
+      throw new Error(j.detail || r.status)
+    }
+    const blob = await r.blob()
+    if (el.dataset.url) URL.revokeObjectURL(el.dataset.url)
+    el.src = el.dataset.url = URL.createObjectURL(blob)
+    await el.play()
+    playingId.value = a.id
+  } catch (e) {
+    msg.error('播放失败：' + e.message)
+  } finally {
+    loadingAudio.value = null
+  }
+}
+function onPause() {
+  if (player.value && player.value.ended) playingId.value = null
+}
+
+// ---- 无限滚动
+let observer
+onMounted(async () => {
+  await Promise.all([loadStats(), loadTags()])
+  reload()
+  observer = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting)) loadMore()
+  }, { root: scroller.value, rootMargin: '600px' })
+  observer.observe(sentinel.value)
+})
+const offJob = inject('onJobFinished')((j) => {
+  if (j.kind === 'unpack') { loadStats(); loadTags(); reloadKey.value++; reload() }
+})
+onUnmounted(() => { observer?.disconnect(); offJob() })
+</script>
+
+<style scoped>
+.lib { display: flex; height: 100%; color: #e8e8ea; }
+.side {
+  width: 260px; flex-shrink: 0; border-right: 1px solid var(--border); background: var(--panel);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.kinds { display: flex; gap: 6px; padding: 12px; }
+.kinds button {
+  flex: 1; padding: 8px 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2);
+  color: var(--text-dim); cursor: pointer; font-size: 14px;
+}
+.kinds button span { font-size: 12px; opacity: .7; margin-left: 4px; }
+.kinds button.on { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
+.section { padding: 4px 8px 10px; border-bottom: 1px solid var(--border); }
+.section.tree { flex: 1; min-height: 0; display: flex; flex-direction: column; border-bottom: 0; }
+.title {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 12px; color: var(--text-dim); padding: 8px 8px 4px; letter-spacing: 1px;
+}
+.item {
+  padding: 5px 8px; border-radius: 5px; cursor: pointer; font-size: 13px; display: flex; align-items: center; gap: 6px;
+}
+.item .dim { margin-left: auto; font-size: 12px; }
+.item:hover { background: var(--panel-2); }
+.item.on { background: #f5c40022; color: var(--accent); }
+.hint { font-size: 12px; padding: 2px 8px; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+
+.content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.toolbar { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.count { font-size: 13px; }
+.crumb { font-size: 12px; color: var(--accent); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spacer { flex: 1; }
+.batch {
+  display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: #f5c40014;
+  border-bottom: 1px solid #f5c40044; font-size: 13px;
+}
+.batch b { color: var(--accent); }
+.scroller { flex: 1; overflow: auto; padding: 16px; }
+.empty { text-align: center; margin-top: 80px; font-size: 15px; }
+.empty a { color: var(--accent); }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.card {
+  background: var(--panel); border: 2px solid transparent; border-radius: 8px; overflow: hidden; cursor: pointer;
+  transition: border-color .12s, transform .12s;
+}
+.card:hover { border-color: #f5c40088; }
+.card.sel { border-color: var(--accent); }
+.card.removed { opacity: .45; }
+.thumb { position: relative; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; }
+.thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.fav { position: absolute; top: 4px; right: 6px; color: var(--accent); text-shadow: 0 0 3px #000; }
+.check {
+  position: absolute; top: 6px; left: 6px; width: 18px; height: 18px; border-radius: 4px; border: 2px solid #fff8;
+  background: #0008; color: var(--accent); font-size: 12px; display: flex; align-items: center; justify-content: center; font-weight: 700;
+}
+.card.sel .check { background: var(--accent); color: #111; border-color: var(--accent); }
+.meta { padding: 6px 8px; }
+.name { font-size: 12px; }
+.sub { font-size: 11px; display: flex; align-items: center; gap: 4px; margin-top: 2px; }
+
+.alist { display: flex; flex-direction: column; gap: 2px; }
+.arow {
+  display: grid; grid-template-columns: 34px 18px minmax(140px, 1fr) minmax(120px, 1.2fr) minmax(0, 1fr) 70px;
+  align-items: center; gap: 12px; padding: 6px 10px; border-radius: 6px; cursor: pointer; background: var(--panel);
+  border: 1px solid transparent; font-size: 13px;
+}
+.arow:hover { border-color: #f5c40066; }
+.arow.sel { border-color: var(--accent); background: #f5c40012; }
+.arow.playing { background: #f5c40020; }
+.arow.removed { opacity: .45; }
+.arow .check { position: static; }
+.arow.sel .check { background: var(--accent); color: #111; border-color: var(--accent); }
+.play {
+  width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--panel-2); color: var(--accent);
+  cursor: pointer; font-size: 11px; display: flex; align-items: center; justify-content: center;
+}
+.play:hover { background: var(--accent); color: #111; }
+.aname { display: flex; gap: 8px; align-items: center; }
+.star { color: var(--accent); }
+.afolder { font-size: 12px; }
+.atags { display: flex; gap: 4px; overflow: hidden; }
+.asize { text-align: right; font-size: 12px; }
+.sentinel { height: 40px; display: flex; justify-content: center; align-items: center; }
+</style>

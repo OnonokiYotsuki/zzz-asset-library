@@ -1,0 +1,166 @@
+<template>
+  <div class="page">
+    <h2>设置</h2>
+    <p class="dim">
+      所有路径都在这里改。素材库只记录相对路径，换了游戏安装位置或把素材库搬到别的盘，改这里的路径就行，不用重新解包，标签和收藏都会保留。
+      相对路径以程序所在文件夹为基准。
+    </p>
+
+    <n-card v-if="form" size="small" class="card">
+      <n-form label-placement="top">
+        <n-form-item label="游戏目录">
+          <n-input v-model:value="form.game_dir" placeholder="例如 E:\SteamLibrary\steamapps\common\Zenless Zone Zero" />
+          <template #feedback>
+            <span class="dim">启动器目录、游戏目录或 ZenlessZoneZero_Data 都可以，会自动找到数据目录。</span>
+            <Status :s="check?.game" />
+          </template>
+        </n-form-item>
+
+        <n-form-item label="素材库目录">
+          <n-input v-model:value="form.library_dir" placeholder="library" />
+          <template #feedback>
+            <span class="dim">存放数据库、解包出的图片和缓存。图片全部解包后可能占用十几 GB。</span>
+            <Status :s="check?.library" />
+          </template>
+        </n-form-item>
+
+        <n-form-item label="导出目录">
+          <n-input v-model:value="form.export_dir" placeholder="exports" />
+          <template #feedback>
+            <span class="dim">“导出到文件夹”会把素材按目录结构复制到这里。</span>
+            <n-button text size="tiny" type="primary" @click="openExport">打开</n-button>
+          </template>
+        </n-form-item>
+
+        <n-divider />
+
+        <n-form-item label="AnimeStudio CLI 路径（解包图片用）">
+          <n-input v-model:value="form.animestudio_cli" />
+          <template #feedback>
+            <Status :s="check?.animestudio" />
+            <span class="dim">需要 <a href="https://dotnet.microsoft.com/download/dotnet/10.0" target="_blank">.NET 10 Desktop Runtime</a>。</span>
+          </template>
+        </n-form-item>
+
+        <n-form-item label="vgmstream CLI 路径（播放和导出音频用）">
+          <n-input v-model:value="form.vgmstream_cli" />
+          <template #feedback><Status :s="check?.vgmstream" /></template>
+        </n-form-item>
+
+        <n-space>
+          <n-button @click="install(['animestudio', 'vgmstream'])" :disabled="jobRunning">一键下载两个工具</n-button>
+          <n-button @click="install(['animestudio'])" :disabled="jobRunning" quaternary>只下载 AnimeStudio</n-button>
+          <n-button @click="install(['vgmstream'])" :disabled="jobRunning" quaternary>只下载 vgmstream</n-button>
+        </n-space>
+        <p class="dim small">
+          工具会下载到程序目录的 tools 文件夹。AnimeStudio 来自其 GitHub 自动构建，游戏更新后如果解包失败，重新下载一次通常就能解决。
+        </p>
+        <div v-if="toolJob" class="small">
+          {{ toolJob.phase }}
+          <span v-if="toolJob.status === 'running' && toolJob.total">{{ (toolJob.done / 1048576).toFixed(1) }} / {{ (toolJob.total / 1048576).toFixed(1) }} MB</span>
+          <span v-else-if="toolJob.status === 'done'" class="ok">完成</span>
+          <span v-else-if="toolJob.status === 'error'" class="bad">{{ toolJob.log[toolJob.log.length - 2] }}</span>
+        </div>
+
+        <n-divider />
+
+        <n-grid :cols="3" :x-gap="16">
+          <n-gi>
+            <n-form-item label="同时解包的进程数">
+              <n-input-number v-model:value="form.workers" :min="1" :max="32" />
+            </n-form-item>
+          </n-gi>
+          <n-gi>
+            <n-form-item label="版本号（留空自动识别）">
+              <n-input v-model:value="form.version_label" :placeholder="check?.version || ''" />
+            </n-form-item>
+          </n-gi>
+          <n-gi>
+            <n-form-item label="要解包的图片类型">
+              <n-select v-model:value="form.image_types" multiple :options="typeOptions" />
+            </n-form-item>
+          </n-gi>
+        </n-grid>
+        <n-form-item label="只解包这些路径（正则，可选）">
+          <n-input v-model:value="form.container_filter" placeholder="例如 NapResources/UI  （留空表示全部）" />
+          <template #feedback><span class="dim">只想要 UI、立绘、图标时可以填，能减少解包时间和磁盘占用。改了之后到“解包”页点“全部重新解包”生效。</span></template>
+        </n-form-item>
+      </n-form>
+
+      <n-space class="mt">
+        <n-button type="primary" @click="save" :loading="saving">保存并检测</n-button>
+        <n-button @click="loadCheck">重新检测</n-button>
+      </n-space>
+    </n-card>
+  </div>
+</template>
+
+<script setup>
+import { computed, defineComponent, h, inject, onMounted, ref, watch } from 'vue'
+import {
+  NButton, NCard, NDivider, NForm, NFormItem, NGi, NGrid, NInput, NInputNumber, NSelect, NSpace, useMessage,
+} from 'naive-ui'
+import { api } from '../api'
+
+const Status = defineComponent({
+  props: { s: Object },
+  setup: (p) => () => p.s ? h('div', { class: p.s.ok ? 'ok' : 'bad' }, (p.s.ok ? '✓ ' : '✕ ') + (p.s.message || '不可用')) : null,
+})
+
+const msg = useMessage()
+const job = inject('job')
+const form = ref(null)
+const check = ref(null)
+const saving = ref(false)
+const typeOptions = ['Texture2D', 'Sprite'].map((v) => ({ label: v, value: v }))
+const jobRunning = computed(() => job.value?.status === 'running')
+const toolJob = computed(() => (job.value?.kind === 'tools' ? job.value : null))
+
+async function load() {
+  form.value = await api.get('/api/settings')
+}
+async function loadCheck() {
+  check.value = null
+  try { check.value = await api.get('/api/settings/check') } catch (e) { msg.error(e.message) }
+}
+async function save() {
+  saving.value = true
+  try {
+    form.value = await api.put('/api/settings', form.value)
+    msg.success('已保存')
+    await loadCheck()
+  } catch (e) {
+    msg.error(e.message)
+  } finally {
+    saving.value = false
+  }
+}
+async function install(tools) {
+  try {
+    await api.put('/api/settings', form.value)
+    await api.post('/api/tools/install', { tools })
+  } catch (e) {
+    msg.error(e.message)
+  }
+}
+async function openExport() {
+  try { await api.post('/api/open-folder', { which: 'export' }) } catch (e) { msg.error(e.message) }
+}
+watch(() => toolJob.value?.status, async (s, old) => {
+  if (old === 'running' && s !== 'running') { await load(); await loadCheck() }
+})
+onMounted(async () => { await load(); loadCheck() })
+</script>
+
+<style scoped>
+.page { max-width: 900px; margin: 0 auto; padding: 20px 24px 60px; height: 100%; overflow: auto; box-sizing: border-box; color: #e8e8ea; }
+h2 { margin: 0 0 6px; }
+.card { margin-top: 16px; }
+.mt { margin-top: 16px; }
+.small { font-size: 12px; }
+:deep(.ok) { color: #63e2b7; }
+:deep(.n-form-item-feedback-wrapper) { min-height: 0; margin-bottom: 14px; line-height: 1.7; font-size: 12px; }
+:deep(.ok), :deep(.bad) { word-break: break-all; }
+:deep(.bad) { color: #e88080; }
+a { color: var(--accent); }
+</style>

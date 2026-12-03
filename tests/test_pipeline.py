@@ -1,0 +1,164 @@
+import json
+import shutil
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "server"))
+
+REAL_PCK = Path("/mnt/user-data/uploads/Zenless Zone Zero/games/ZenlessZoneZero Game/ZenlessZoneZero_Data/StreamingAssets/Audio/Windows/Min/Minimum.pck")
+
+
+def make_game(base: Path, blocks: dict[str, str], persistent: dict[str, str] | None = None, version="3.4.0"):
+    game = base / "Zenless Zone Zero" / "games" / "ZenlessZoneZero Game"
+    data = game / "ZenlessZoneZero_Data"
+    (data / "StreamingAssets" / "Blocks").mkdir(parents=True, exist_ok=True)
+    (game / "config.ini").write_text(f"[General]\ngame_version={version}\n", "utf-8")
+    files = []
+    for name, content in blocks.items():
+        p = data / "StreamingAssets" / "Blocks" / name
+        p.write_text(content, "utf-8")
+        files.append({"remoteName": f"Blocks/{name}", "md5": str(abs(hash(content))), "fileSize": p.stat().st_size})
+    pfiles = list(files)
+    if persistent is not None:
+        (data / "Persistent" / "Blocks").mkdir(parents=True, exist_ok=True)
+        pfiles = [f for f in files if f["remoteName"].split("/")[-1] not in persistent.get("__drop__", "")]
+        for name, content in persistent.items():
+            if name == "__drop__":
+                continue
+            p = data / "Persistent" / "Blocks" / name
+            p.write_text(content, "utf-8")
+            pfiles = [f for f in pfiles if f["remoteName"] != f"Blocks/{name}"]
+            pfiles.append({"remoteName": f"Blocks/{name}", "md5": str(abs(hash(content))), "fileSize": p.stat().st_size})
+        (data / "Persistent" / "res_version_persist").write_text(json.dumps({"files": pfiles}), "utf-8")
+    (data / "StreamingAssets" / "res_version").write_text(json.dumps({"files": files}), "utf-8")
+    if REAL_PCK.exists():
+        a = data / "StreamingAssets" / "Audio" / "Windows" / "Min"
+        a.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REAL_PCK, a / "Minimum.pck")
+    return base / "Zenless Zone Zero"
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("ZZZLIB_ROOT", str(tmp_path / "app"))
+    for m in list(sys.modules):
+        if m.startswith("zzzlib"):
+            del sys.modules[m]
+    from zzzlib import settings
+
+    return tmp_path, settings
+
+
+def run_job(fn):
+    from zzzlib.jobs import jobs
+
+    job = jobs.start("unpack", "t", fn)
+    while job.status == "running":
+        time.sleep(0.05)
+    return job
+
+
+def test_full_flow(env):
+    tmp, settings = env
+    game = make_game(tmp, {
+        "1.blk": "Assets/NapResources/UI/Sprite/Icon/a.png|64|32\nAssets/NapResources/UI/Sprite/Icon/b.png|16|16",
+        "2.blk": "Assets/NapResources/UI/Avatar/c.png|100|50\n|8|8",
+        "3.blk": "CRASH",
+    })
+    s = settings.save({
+        "game_dir": str(game),
+        "library_dir": str(tmp / "lib"),
+        "animestudio_cli": str(Path(__file__).with_name("fake_animestudio.py")),
+        "workers": 2,
+    })
+    from zzzlib import unpack
+    from zzzlib.db import get_db
+
+    job = run_job(lambda j: unpack.run_unpack(j, s, ["image", "audio"]))
+    assert job.status == "done", list(job.log)
+    db = get_db(s.library_path)
+    imgs = db.query("SELECT * FROM assets WHERE kind='image' ORDER BY uid")
+    assert sorted(r["name"] for r in imgs) == ["a.png", "b.png", "c.png", "noname.png"]
+    assert [r for r in imgs if r["name"] == "noname.png"][0]["folder"] == "_无容器/Texture2D/2"
+    a = [r for r in imgs if r["name"] == "a.png"][0]
+    assert (a["width"], a["height"], a["folder"], a["first_version"]) == (64, 32, "Assets/NapResources/UI/Sprite/Icon", "3.4.0")
+    assert (s.library_path / "assets" / a["file"]).is_file()
+    assert not Path(a["file"]).is_absolute()
+    err = db.one("SELECT status FROM sources WHERE key='Blocks/3.blk'")
+    assert err["status"] == "error"
+    if REAL_PCK.exists():
+        n = db.one("SELECT COUNT(*) n FROM assets WHERE kind='audio'")["n"]
+        assert n == 97
+
+    # 用户打标签/收藏
+    with db.write() as c:
+        c.execute("UPDATE assets SET favorite=1, note='头像' WHERE id=?", (a["id"],))
+
+    # 游戏更新：1.blk 被热更替换为 4.blk（a 尺寸变化，b 被删除，新增 d），2.blk 不变
+    game2 = make_game(tmp / "moved", {
+        "1.blk": "Assets/NapResources/UI/Sprite/Icon/a.png|64|32\nAssets/NapResources/UI/Sprite/Icon/b.png|16|16",
+        "2.blk": "Assets/NapResources/UI/Avatar/c.png|100|50\n|8|8",
+        "3.blk": "CRASH",
+    }, persistent={"__drop__": "1.blk", "4.blk": "Assets/NapResources/UI/Sprite/Icon/a.png|128|64\nAssets/NapResources/UI/Sprite/Icon/d.png|10|10"}, version="3.5.0")
+    # 换了游戏路径：只改设置，不需要重建
+    s = settings.save({"game_dir": str(game2)})
+    job = run_job(lambda j: unpack.run_unpack(j, s, ["image", "audio"], retry_errors=False))
+    assert job.status == "done", list(job.log)
+    rows = {r["name"]: r for r in db.query("SELECT * FROM assets WHERE kind='image'")}
+    assert rows["a.png"]["id"] == a["id"] and rows["a.png"]["favorite"] == 1 and rows["a.png"]["note"] == "头像"
+    assert (rows["a.png"]["width"], rows["a.png"]["updated_version"], rows["a.png"]["first_version"]) == (128, "3.5.0", "3.4.0")
+    assert rows["b.png"]["removed"] == 1
+    assert rows["d.png"]["first_version"] == "3.5.0"
+    assert rows["c.png"]["removed"] == 0
+    # 2.blk 指纹没变，没有被重新处理
+    assert job.stats["blk_scan"]["pending"] == 2  # 新的 4.blk + 上次失败的 3.blk；2.blk 没变不重做
+    assert job.stats["blk_scan"]["added"] == 1 and job.stats["blk_scan"]["removed"] == 1
+    if REAL_PCK.exists():
+        assert job.stats["pck_scan"]["pending"] == 0
+
+
+def test_api(env):
+    tmp, settings = env
+    game = make_game(tmp, {"1.blk": "Assets/UI/x.png|40|40\nAssets/UI/Sub/y.png|20|20"})
+    settings.save({
+        "game_dir": str(game),
+        "library_dir": str(tmp / "lib"),
+        "export_dir": str(tmp / "out"),
+        "animestudio_cli": str(Path(__file__).with_name("fake_animestudio.py")),
+    })
+    from fastapi.testclient import TestClient
+    from zzzlib.app import app
+
+    c = TestClient(app)
+    assert c.get("/api/settings/check").json()["game"]["ok"]
+    c.post("/api/job/unpack", json={"kinds": ["image", "audio"]})
+    for _ in range(200):
+        j = c.get("/api/job").json()
+        if j["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert j["status"] == "done", j["log"]
+    r = c.get("/api/assets", params={"kind": "image", "folder": "Assets/UI"}).json()
+    assert r["total"] == 2
+    r2 = c.get("/api/assets", params={"kind": "image", "q": "y.png"}).json()
+    assert r2["total"] == 1
+    yid = r2["items"][0]["id"]
+    assert c.get(f"/api/assets/{yid}/thumb").status_code == 200
+    assert c.get(f"/api/assets/{yid}/file").headers["content-type"] == "image/png"
+    c.post("/api/assets/batch", json={"ids": [yid], "add_tags": ["头像"], "favorite": True})
+    tags = c.get("/api/tags").json()
+    assert tags[0]["name"] == "头像" and tags[0]["n"] == 1
+    assert c.get("/api/assets", params={"kind": "image", "tag": tags[0]["id"]}).json()["total"] == 1
+    assert c.get("/api/assets", params={"kind": "image", "fav": True}).json()["total"] == 1
+    res = c.post("/api/export/folder", json={"ids": [r["items"][0]["id"], yid]}).json()
+    assert res["ok"] == 2 and (tmp / "out" / "Assets/UI/Sub/y.png").is_file()
+    z = c.post("/api/export/zip", json={"ids": [yid]})
+    assert z.status_code == 200 and z.content[:2] == b"PK"
+    folders = c.get("/api/folders", params={"kind": "image"}).json()
+    assert {f["path"] for f in folders} == {"Assets/UI", "Assets/UI/Sub"}
+    st = c.get("/api/stats").json()
+    assert st["counts"]["image"] == 2 and st["baseline"] == "3.4.0"
