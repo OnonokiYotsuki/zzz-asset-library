@@ -37,7 +37,7 @@
         <n-descriptions-item label="名称"><span class="mono">{{ a.name }}</span></n-descriptions-item>
         <n-descriptions-item label="目录"><span class="mono brk">{{ a.folder || '（根目录）' }}</span></n-descriptions-item>
         <n-descriptions-item v-if="a.kind === 'image'" label="尺寸">{{ a.width }} × {{ a.height }}</n-descriptions-item>
-        <n-descriptions-item v-if="a.kind === 'audio'" label="Wwise ID"><span class="mono">{{ a.wem_id }}</span></n-descriptions-item>
+        <n-descriptions-item v-if="a.kind === 'audio'" label="Wwise ID"><span class="mono">{{ a.name }}</span></n-descriptions-item>
         <n-descriptions-item v-if="a.kind === 'audio'" label="语言">{{ a.lang }}</n-descriptions-item>
         <n-descriptions-item v-if="a.bank_id" label="所在 Bank"><span class="mono">{{ a.bank_id }}</span></n-descriptions-item>
         <n-descriptions-item label="大小">{{ formatSize(a.size) }}</n-descriptions-item>

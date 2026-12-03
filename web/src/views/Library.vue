@@ -133,7 +133,7 @@
             <span class="aname ellipsis">
               <span v-if="a.favorite" class="star">★</span>
               <b v-if="a.note">{{ a.note }}</b>
-              <span class="mono" :class="{ dim: a.note }">{{ a.wem_id }}</span>
+              <span class="mono" :class="{ dim: a.note }">{{ a.name }}</span>
             </span>
             <span class="afolder dim ellipsis">{{ a.folder }}</span>
             <span class="atags">
