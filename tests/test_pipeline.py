@@ -380,3 +380,87 @@ def test_unpack_selected_categories(env, monkeypatch):
         w.execute("DELETE FROM meta WHERE key='category_rules'")
     monkeypatch.setattr(db_mod, "_db", None)
     assert c.get("/api/stats").json()["categories"] == {"ui": 2, "model": 2, "fx": 1}
+
+
+def test_topic_rules():
+    from zzzlib.category import topic_of
+
+    cases = {
+        "C02a_01_09_01.png": "story/C02a",
+        "Ellen00_01_02_01.png": "story/Ellen",
+        "S2Chapter03_02_f.png": "story/S2Chapter3",
+        "S2Chapter10_02.png": "story/S2Chapter10",
+        "GalGame_Whitfield_Cam43_02.png": "dialog/Whitfield",
+        "Galgame_Stage_Suburbs_2_1_Cam37_01.png": "dialog/Suburbs",
+        "Whitfield04_Night.png": "scene/夜晚",
+        "IconRole27_01.png": "role/全身立绘",
+        "IconRole13_GaCha_S.png": "role/抽卡头像",
+        "IconRoleSelect1631_01.png": "role/半身像",
+        "Mindscape_1261_3.png": "role/意象影画",
+        "IconNPC30001.png": "role/NPC 半身像",
+        "IconNPCCircle30001.png": "role/NPC 头像",
+        "Callingcard59Big.png": "collect/名片",
+        "weapon_7_single_size_512_512_1f.png": "misc",
+        "C_01.png": "misc",
+    }
+    assert {n: topic_of(n) for n in cases} == cases
+
+
+def test_merge_versions(env, monkeypatch):
+    """同一张图的不同版本合成一张；重新解包后重算；旧素材库自动归类。"""
+    tmp, settings = env
+    blk = "\n".join([
+        "Sprite/Callingcard59.png|15|14", "Sprite/Callingcard59Big.png|25|24", "Sprite/Callingcard59Small.png|8|7",
+        "Texture2D/Callingcard59.png|16|16",
+        "Sprite/Cover01.png|192|108", "Sprite/CoverSmall01.png|25|19",  # 长宽比不同，不合并
+        "Sprite/Bg01.png|10|10",
+        "Texture2D/Wall_D.png|16|16",
+    ])
+    # 普通界面图跨文件同名多半是不同的图，名片这类才跨文件合并
+    blocks = {"1.blk": blk, "2.blk": "Sprite/Bg01.png|10|10\nSprite/Callingcard59.png|12|12"}
+    game = make_game(tmp, blocks)
+    s = settings.save({"game_dir": str(game), "library_dir": str(tmp / "lib"), "animestudio_cli": tool_path(tmp, "fake_animestudio.py")})
+    from fastapi.testclient import TestClient
+    from zzzlib import db as db_mod
+    from zzzlib import unpack
+    from zzzlib.app import app
+
+    c = TestClient(app)
+
+    def unpack_images():
+        job = run_job(lambda j: unpack.run_unpack(j, s, ["image"]))
+        assert job.status == "done", list(job.log)
+
+    def get(**params):
+        r = c.get("/api/assets", params={"merge": True, **params}).json()
+        assert sorted(i["id"] for i in r["items"]) == sorted(c.get("/api/assets/ids", params={"merge": True, **params}).json())
+        assert r["total"] == len(r["items"])
+        return sorted(i["name"] for i in r["items"]), r["items"]
+
+    merged = ["Bg01.png", "Bg01.png", "Callingcard59Big.png", "Cover01.png", "CoverSmall01.png", "Wall_D.png"]
+    unpack_images()
+    assert get()[0] == merged
+    assert c.get("/api/assets").json()["total"] == 10
+    names, items = get(topic="collect")
+    assert names == ["Callingcard59Big.png"] and items[0]["sizes"] == 3
+    assert len(c.get(f"/api/assets/{items[0]['id']}").json()["versions"]) == 5
+    assert [i["name"] for i in get(category="ui", topic="misc")[1]] == ["Bg01.png", "Bg01.png", "Cover01.png", "CoverSmall01.png"]
+    assert get(q="59Small")[0] == ["Callingcard59Small.png"]  # 只命中小图时也能找到
+    assert get(folder="_无容器/Texture2D")[0] == ["Callingcard59.png", "Wall_D.png"]
+    st = c.get("/api/stats", params={"merge": True}).json()
+    assert st["categories"] == {"ui": 5, "model": 1} and st["topics"] == {"collect/名片": 1, "misc": 4}
+    assert c.get("/api/stats").json()["topics"]["collect/名片"] == 5
+
+    # 旧素材库：重新打开时自动归类
+    with db_mod.get_db(s.library_path).write() as w:
+        w.execute("UPDATE assets SET topic=NULL, group_id=NULL")
+        w.execute("UPDATE meta SET value='1' WHERE key='category_rules'")
+    monkeypatch.setattr(db_mod, "_db", None)
+    assert get()[0] == merged
+
+    # 代表图从游戏里消失：换一张当代表
+    game = make_game(tmp / "new", {**blocks, "1.blk": blk.replace("Sprite/Callingcard59Big.png|25|24\n", "")}, version="3.5.0")
+    s = settings.save({"game_dir": str(game)})
+    unpack_images()
+    assert get(topic="collect")[0] == ["Callingcard59.png"]
+    assert get(removed=True)[0] == ["Callingcard59Big.png"]

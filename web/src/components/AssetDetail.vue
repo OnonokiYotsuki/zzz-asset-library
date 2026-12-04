@@ -35,6 +35,15 @@
         <span class="dim">首次播放需要解码，稍等一下</span>
       </div>
 
+      <div v-if="a.versions.length > 1" class="versions">
+        <div class="label">这张图的全部版本（点击切换）</div>
+        <button v-for="v in a.versions" :key="v.id" :class="{ on: isCurrent(v) }" :title="v.folder + '/' + v.name" @click="emit('update:id', v.id)">
+          <span class="checker"><img :src="thumbUrl(v)" /></span>
+          {{ v.width }}×{{ v.height }}
+          <small class="dim">{{ v.folder.includes('/Texture2D/') ? '带透明边的原图' : v.folder.includes('/Sprite/') ? '裁好的图' : '' }}</small>
+        </button>
+      </div>
+
       <div class="actions">
         <n-button size="small" :type="a.favorite ? 'primary' : 'default'" @click="toggleFav">
           {{ a.favorite ? '★ 已收藏' : '☆ 收藏' }}
@@ -87,7 +96,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   NButton, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NSelect, NTag, useMessage,
 } from 'naive-ui'
-import { api, formatDuration, formatSize, IMAGE_CATEGORIES, thumbUrl } from '../api'
+import { api, formatDuration, formatSize, IMAGE_CATEGORIES, IMAGE_TOPICS, thumbUrl } from '../api'
 
 const props = defineProps({ id: Number, tags: Array, playingId: Number })
 const emit = defineEmits(['update:id', 'changed', 'tags-changed', 'play', 'step'])
@@ -107,7 +116,13 @@ async function onVideoError() {
     videoError.value = e.message
   }
 }
-const categoryLabel = computed(() => IMAGE_CATEGORIES.find((c) => c.value === a.value?.category)?.label || '-')
+const categoryLabel = computed(() => {
+  const [topic, sub] = (a.value?.topic || '').split('/')
+  const label = (list, v) => list.find((c) => c.value === v)?.label
+  return [label(IMAGE_CATEGORIES, a.value?.category), label(IMAGE_TOPICS, topic), sub].filter(Boolean).join(' / ') || '-'
+})
+// 完全一样的版本只列一个，所以按内容而不是 id 判断
+const isCurrent = (v) => ['name', 'width', 'height', 'size'].every((k) => v[k] === a.value[k])
 const tagOptions = computed(() => (props.tags || []).map((t) => ({ label: t.name, value: t.name })))
 
 // 大图先显示缩略图，原图加载好再换上
@@ -196,6 +211,16 @@ async function reveal() {
 .video-box .big { font-size: 40px; }
 .small { font-size: 12px; line-height: 1.6; }
 .audio-box { display: flex; align-items: center; gap: 12px; padding: 20px 0; }
+.versions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.versions .label { width: 100%; margin: 0; }
+.versions button {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; width: 98px; padding: 6px 2px; font-size: 12px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); color: inherit; cursor: pointer;
+}
+.versions button.on { border-color: var(--accent); }
+.versions .checker { width: 64px; height: 48px; display: flex; align-items: center; justify-content: center; border-radius: 4px; }
+.versions img { max-width: 100%; max-height: 100%; }
+.versions small { font-size: 10px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
 .field { margin-bottom: 14px; }
 .label { font-size: 12px; color: var(--text-dim); margin-bottom: 4px; }

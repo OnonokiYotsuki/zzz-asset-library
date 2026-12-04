@@ -358,8 +358,11 @@ def run_images(job: Job, settings: Settings, db: Database, data_dir: Path, versi
                     stats["updated"] += res["updated"]
                     stats["removed"] += res.get("removed", 0)
             job.step(src["key"], error="error" in res)
-    job.check()
-    stats["removed"] += mark_orphans_removed(db, "image", selected)
+    try:
+        job.check()
+        stats["removed"] += mark_orphans_removed(db, "image", selected)
+    finally:  # 中途取消时，已经解出来的图片也要归类
+        category.regroup(db)
     shutil.rmtree(settings.library_path / "staging", ignore_errors=True)
 
 

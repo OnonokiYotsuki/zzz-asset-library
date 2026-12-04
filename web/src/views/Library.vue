@@ -23,12 +23,30 @@
 
       <div class="section" v-if="kind === 'image'">
         <div class="title">种类</div>
-        <div
-          v-for="c in IMAGE_CATEGORIES" :key="c.value" class="item" :title="c.hint"
-          :class="{ on: category === c.value }" @click="setCategory(c.value)"
-        >
-          {{ c.label }} <span class="dim">{{ stats.categories?.[c.value] || 0 }}</span>
-        </div>
+        <template v-for="c in IMAGE_CATEGORIES" :key="c.value">
+          <div
+            class="item" :title="c.hint" :class="{ on: category === c.value && !activeTopic }"
+            @click="setCategory(c.value)"
+          >
+            {{ c.label }} <span class="dim">{{ stats.categories?.[c.value] || 0 }}</span>
+          </div>
+          <div v-if="c.value === 'ui' && category === 'ui'" class="topics">
+            <template v-for="t in topicTree" :key="t.value">
+              <div
+                class="item" :title="t.hint" :class="{ on: activeTopic === t.value }"
+                @click="setTopic(activeTopic === t.value ? '' : t.value)"
+              >
+                {{ t.label }} <span class="dim">{{ t.n }}</span>
+              </div>
+              <div v-if="t.children.length && activeTopic.split('/')[0] === t.value" class="chips">
+                <button
+                  v-for="s in t.children" :key="s.value" :class="{ on: activeTopic === s.value }" :title="`${s.n} 张`"
+                  @click="setTopic(activeTopic === s.value ? t.value : s.value)"
+                >{{ s.label }}</button>
+              </div>
+            </template>
+          </div>
+        </template>
       </div>
 
       <div class="section" v-if="newVersions.length">
@@ -63,7 +81,7 @@
 
       <div class="section tree">
         <div class="title">目录</div>
-        <FolderTree :kind="kind" :category="activeCategory" :reload-key="reloadKey" v-model="folder" />
+        <FolderTree :kind="kind" :category="activeCategory" :topic="activeTopic" :reload-key="reloadKey" v-model="folder" />
       </div>
     </aside>
 
@@ -78,6 +96,7 @@
         </n-input>
         <n-select v-model:value="sort" :options="sortOptions" style="width: 140px" size="medium" />
         <n-checkbox v-model:checked="showRemoved">显示已移除</n-checkbox>
+        <n-checkbox v-if="kind === 'image'" v-model:checked="merge" title="同一张图的不同版本只显示一张，点开可以看全部">合并同图</n-checkbox>
         <span class="dim count">{{ total }} 个</span>
         <span v-if="folder" class="crumb">
           📁 {{ folder }} <n-button text size="tiny" @click="folder = ''">✕</n-button>
@@ -113,13 +132,14 @@
         <div v-if="kind === 'image'" class="grid">
           <div
             v-for="a in items" :key="a.id" :data-id="a.id" class="card"
-            v-memo="[a, a.favorite, a.note, a.tags, a.removed, selected.has(a.id), selectMode || selected.size > 0]"
+            v-memo="[a, a.favorite, a.note, a.tags, a.removed, a.sizes, selected.has(a.id), selectMode || selected.size > 0]"
             :class="{ sel: selected.has(a.id), removed: a.removed }"
             @click="onClick(a, $event)"
           >
             <div class="thumb checker">
               <img :src="thumbUrl(a)" loading="lazy" :alt="a.name" />
               <span v-if="a.favorite" class="fav">★</span>
+              <span v-if="a.sizes > 1" class="sizes">{{ a.sizes }} 种大小</span>
               <span v-if="selectMode || selected.size" class="check">{{ selected.has(a.id) ? '✓' : '' }}</span>
             </div>
             <div class="meta">
@@ -215,7 +235,7 @@
 import { computed, inject, nextTick, onActivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { NButton, NCheckbox, NInput, NModal, NSelect, NSpace, NSpin, NTag, useMessage } from 'naive-ui'
-import { api, downloadZip, formatDuration, formatSize, IMAGE_CATEGORIES, thumbUrl } from '../api'
+import { api, downloadZip, formatDuration, formatSize, IMAGE_CATEGORIES, IMAGE_TOPICS, thumbUrl } from '../api'
 import FolderTree from '../components/FolderTree.vue'
 import AssetDetail from '../components/AssetDetail.vue'
 import TagManager from '../components/TagManager.vue'
@@ -226,6 +246,9 @@ const PAGE = 120
 const kind = ref(localStorage.getItem('zzz.kind') || 'image')
 const category = ref(localStorage.getItem('zzz.category') ?? 'ui')
 const activeCategory = computed(() => (kind.value === 'image' ? category.value : ''))
+const topic = ref('') // 普通图片的小类，如 story 或 story/C02a
+const activeTopic = computed(() => (activeCategory.value === 'ui' ? topic.value : ''))
+const merge = ref(localStorage.getItem('zzz.merge') !== '0')
 const qInput = ref('')
 const q = ref('')
 const folder = ref('')
@@ -266,6 +289,16 @@ const scroller = ref(null)
 const sentinel = ref(null)
 
 const isAll = computed(() => !activeCategory.value && !fav.value && !tag.value && !newIn.value && !updatedIn.value)
+const topicTree = computed(() => {
+  const all = Object.entries(stats.value.topics || {})
+  return IMAGE_TOPICS.map((t) => {
+    const children = all.filter(([k]) => k.startsWith(t.value + '/'))
+      .map(([k, n]) => ({ value: k, label: k.slice(t.value.length + 1), n }))
+    // 剧情和地点按代号排，其他的后端已经排好
+    if (['story', 'dialog'].includes(t.value)) children.sort((x, y) => x.label.localeCompare(y.label, 'en', { numeric: true }))
+    return { ...t, children, n: (stats.value.topics?.[t.value] || 0) + children.reduce((s, c) => s + c.n, 0) }
+  }).filter((t) => t.n)
+})
 const newVersions = computed(() => (stats.value.versions || []).filter((v) => v.version !== stats.value.baseline))
 const tagOptions = computed(() => tags.value.map((t) => ({ label: t.name, value: t.name })))
 
@@ -273,7 +306,7 @@ function filters() {
   return {
     kind: kind.value, q: q.value, folder: folder.value, tag: tag.value, fav: fav.value,
     new_in: newIn.value, updated_in: updatedIn.value, removed: showRemoved.value,
-    category: activeCategory.value,
+    category: activeCategory.value, topic: activeTopic.value, merge: kind.value === 'image' && merge.value,
   }
 }
 
@@ -291,7 +324,14 @@ function setKind(k) {
 }
 
 function setCategory(c) {
-  category.value = category.value === c ? '' : c
+  // 在小类里点“普通图片”，先回到全部普通图片
+  if (!(activeTopic.value && c === 'ui')) category.value = category.value === c ? '' : c
+  topic.value = ''
+  folder.value = ''
+}
+
+function setTopic(t) {
+  topic.value = t
   folder.value = ''
 }
 
@@ -333,7 +373,7 @@ async function loadMore(token = loadToken, reset = false) {
 }
 
 async function loadStats() {
-  try { stats.value = await api.get('/api/stats', { kind: kind.value }) } catch {}
+  try { stats.value = await api.get('/api/stats', { kind: kind.value, merge: merge.value }) } catch {}
 }
 async function loadTags() {
   try { tags.value = await api.get('/api/tags', { kind: kind.value }) } catch {}
@@ -341,7 +381,8 @@ async function loadTags() {
 
 let qTimer
 watch(qInput, (v) => { clearTimeout(qTimer); qTimer = setTimeout(() => (q.value = v.trim()), 300) })
-watch([kind, category, q, folder, tag, fav, newIn, updatedIn, showRemoved, sort], reload)
+watch([kind, category, activeTopic, merge, q, folder, tag, fav, newIn, updatedIn, showRemoved, sort], reload)
+watch(merge, (v) => { localStorage.setItem('zzz.merge', v ? '1' : '0'); loadStats() })
 watch(category, (v) => localStorage.setItem('zzz.category', v))
 watch(kind, () => { loadStats(); loadTags() })
 
@@ -353,7 +394,7 @@ function toggleSelectMode() {
 function onClick(a, ev) {
   const multi = selectMode.value || ev.ctrlKey || ev.metaKey || ev.shiftKey || selected.value.size > 0
   if (!multi) {
-    detailId.value = a.id
+    detailId.value = cardId = a.id
     return
   }
   const s = new Set(selected.value)
@@ -435,12 +476,13 @@ function onDetailChanged(a) {
   loadStats()
 }
 
+let cardId = null // 详情里可能切到了同一张图的其他版本，上一个、下一个按列表里的卡片算
 async function stepDetail(d) {
-  const i = items.value.findIndex((x) => x.id === detailId.value) + d
+  const i = items.value.findIndex((x) => x.id === cardId) + d
   if (i >= items.value.length) await loadMore()
   const next = items.value[i]
   if (!next || detailId.value == null) return
-  detailId.value = next.id
+  detailId.value = cardId = next.id
   scroller.value?.querySelector(`[data-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' })
 }
 
@@ -538,6 +580,17 @@ onUnmounted(() => { observer?.disconnect(); offJob() })
   padding: 5px 8px; border-radius: 5px; cursor: pointer; font-size: 13px; display: flex; align-items: center; gap: 6px;
 }
 .item .dim { margin-left: auto; font-size: 12px; }
+.topics { margin: 2px 0 4px 10px; padding-left: 4px; border-left: 1px solid var(--border); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 6px 8px; max-height: 190px; overflow: auto; scrollbar-width: thin; }
+.chips button {
+  border: 1px solid var(--border); border-radius: 4px; background: var(--panel-2); color: var(--text-dim);
+  font-size: 11px; padding: 2px 6px; cursor: pointer;
+}
+.chips button.on { background: var(--accent); color: #111; }
+.sizes {
+  position: absolute; right: 6px; bottom: 6px; font-size: 11px; padding: 1px 6px; border-radius: 8px;
+  background: #000a; color: #fff;
+}
 .item:hover { background: var(--panel-2); }
 .item.on { background: #f5c40022; color: var(--accent); }
 .hint { font-size: 12px; padding: 2px 8px; }

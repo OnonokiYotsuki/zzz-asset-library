@@ -3,17 +3,20 @@
 图片文件本身不带种类信息，主要靠两点判断：
   1. 游戏为界面用图都做了 Sprite，所以 Sprite 和与它同名的 Texture2D 就是普通图片
   2. 其余的看文件名
+
+普通图片再按文件名分成小类（topic），并把同一张图的不同版本归到一组（group_id）。
 """
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from pathlib import PurePosixPath
 
 CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
 ALL = frozenset(CATEGORIES)
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
-RULES_VERSION = "1"
+RULES_VERSION = "3"
 
 # 按顺序匹配，先命中先算。这些正则也会传给 AnimeStudio（.NET），只用两边通用的写法
 NAME_RULES = [
@@ -29,6 +32,59 @@ NAME_RULES = [
 ]
 _compiled = [(cat, re.compile(rx)) for cat, rx in NAME_RULES]
 _sprite_folder = re.compile(r"(^|/)(Sprite|UI)(/|$)")
+
+# 普通图片的小类，按顺序匹配。斜杠后面是再往下分的一层；有括号的规则用括号里的内容分，如 story/C02a
+TOPIC_RULES = [(topic, re.compile(rx)) for topic, rx in [
+    ("story", r"^((?:C|O|OVA)\d\d[a-z]?)_\d"),
+    ("story", r"^(Ellen|Imop|Koleda|Lucia|Lycaon|SilverAnby|SliverAnby)\d\d_\d"),
+    ("story", r"^((?:S\d)?Chapter\d+)"),
+    ("dialog", r"^Gal[Gg]ame_(?:Stage_)?([A-Za-z]+?)(?=Cam\d|[_\d]|$)"),
+    ("scene/加载图", r"^Loading_"),
+    ("scene/白天", r"_Daytime$"),
+    ("scene/傍晚", r"_Evening$"),
+    ("scene/夜晚", r"_Night$"),
+    ("scene/其他", r"^(?:Stage|Roscaelifer)_"),
+    ("role/全身立绘", r"^IconRole(?:Twins_)?\d+(?!.*GaCha)"),
+    ("role/半身像", r"^IconRoleSelect"),
+    ("role/意象影画", r"^Mindscape_"),
+    ("role/圆形头像", r"^IconRoleCircle"),
+    ("role/横条头像", r"^IconRoleGeneral"),
+    ("role/Q版头像", r"^IconInterKnotRole"),
+    ("role/抽卡头像", r"^IconRole\d+.*GaCha"),
+    ("role/聊天头像", r"^IconMessageRole"),
+    ("role/角色碎片", r"^IconRole(?:Piece|Awaken)"),
+    ("role/横幅", r"^ImgCardRole"),
+    ("role/时装图标", r"^Skin_"),
+    ("role/NPC 半身像", r"^IconNPC\d"),
+    ("role/NPC 头像", r"^IconNPCCircle"),
+    ("role/证件照", r"^IDPhoto"),
+    ("role/其他", r"^(?:IconRole|Role\d)"),
+    ("bangboo/立绘", r"^BangbooGarageRole\d+$"),
+    ("bangboo/头像", r"^Bangboo(?:MicroWebBangbooCircle|Merch)"),
+    ("bangboo/照片", r"^BangbooMicroWebBangboo"),
+    ("bangboo/抽卡图", r"^BangbooGarageRole"),
+    ("bangboo/碎片", r"^IconBangbooPiece"),
+    ("bangboo/换装部件", r"^RidubooPart"),
+    ("bangboo/其他", r"^(?:Icon)?Bangboo(?!MicroWeb)"),
+    ("collect/名片", r"^Callingcard"),
+    ("collect/壁纸", r"^(?:LiveWallpaper|IconWallpaperPiece)"),
+    ("collect/表情", r"^IconEmoji"),
+    ("collect/头像道具", r"^ItemProfile"),
+    ("collect/挂件", r"^IconPendantPiece"),
+    ("collect/徽章", r"^CardDailyUse"),
+    ("collect/收藏品", r"^Collection_"),
+    ("monster/立绘", r"^Monster_"),
+    ("monster/横条头像", r"^IconMonster"),
+    ("weapon/音擎", r"^Weapon_(?!.*GachaEF)"),
+    ("weapon/音擎抽卡图", r"^Weapon_"),
+    ("weapon/驱动盘", r"^Relic\d"),
+    ("tutorial", r"^Tutorial"),
+    ("interknot/帖子配图", r"^InterKnotPost"),
+    ("interknot/头像", r"^IconInterKnot"),
+]]
+TOPIC_ORDER = {topic: i for i, (topic, _) in enumerate(TOPIC_RULES)}  # 界面上按规则的顺序排
+SHARED_TOPICS = {"role", "collect"}  # 这些名字很独特，不同来源文件里同名的也是同一张图
+_size_word = re.compile(r"_?([Bb]ig|[Ss]mall)(?=\d*(_\d+)?$)")
 
 
 def stem(name: str) -> str:
@@ -47,6 +103,73 @@ def classify(folder: str, name: str, sprites: set[str]) -> str:
     if s in sprites or _sprite_folder.search(folder):
         return "ui"
     return next((cat for cat, rx in _compiled if rx.search(s)), "other")
+
+
+def topic_of(name: str) -> str:
+    s = stem(name)
+    for topic, rx in TOPIC_RULES:
+        m = rx.search(s)
+        if m:
+            if not m.groups():
+                return topic
+            # 同一段剧情的编号有时补零、有时不补
+            return f"{topic}/{re.sub(r'(?<=Chapter)0+(?=[0-9])', '', m[1]).replace('Sliver', 'Silver')}"
+    return "misc"
+
+
+def find_groups(rows) -> dict[int, list[int]]:
+    """同一张图的不同版本：{代表图 id: [全部 id]}，rows 是普通图片。
+
+    两种情况：Sprite 和它的 Texture2D 原图；名字只差 Big / Small、长宽比也接近的图。
+    """
+    by_name: dict = defaultdict(list)
+    for r in rows:
+        by_name[r["source_id"], stem(r["name"])].append(r)
+    by_base: dict = defaultdict(list)  # 去掉 Big / Small 的名字 → [(代表图, [同名的图])]
+    for (source, name), same in by_name.items():
+        same.sort(key=lambda r: not _sprite_folder.search(r["folder"]))
+        pair = len(same) == 2 and _sprite_folder.search(same[0]["folder"]) and not _sprite_folder.search(same[1]["folder"])
+        if len(same) == 1 or pair:  # 其他重名的是不同的图
+            shared = topic_of(name).split("/")[0] in SHARED_TOPICS
+            by_base[None if shared else source, _size_word.sub("", name)].append((same[0], same))
+    out: dict = defaultdict(list)
+    for images in by_base.values():
+        images.sort(key=lambda x: -_area(x[0]))
+        cover = images[0][0]
+        for image, same in images:
+            key = cover if _similar_shape(image, cover) else image
+            out[key["id"]] += [r["id"] for r in same]
+    return {k: v for k, v in out.items() if len(v) > 1}
+
+
+def _area(r) -> int:
+    return (r["width"] or 0) * (r["height"] or 0)
+
+
+def _similar_shape(a, b) -> bool:
+    return a is b or bool(_area(a) and _area(b) and 0.8 <= a["width"] * b["height"] / (a["height"] * b["width"]) <= 1.25)
+
+
+def regroup(db) -> None:
+    """重算所有普通图片的小类和分组。解包后、规则变化后调用。"""
+    rows = db.query(
+        "SELECT id, name, folder, source_id, width, height, topic, group_id FROM assets"
+        " WHERE kind='image' AND category='ui' AND removed=0"
+    )
+    names = {r["id"]: r["name"] for r in rows}
+    cover = {i: k for k, ids in find_groups(rows).items() for i in ids}
+    changes = []
+    for r in rows:
+        group = cover.get(r["id"])
+        topic = topic_of(names[group or r["id"]])
+        if (topic, group) != (r["topic"], r["group_id"]):
+            changes.append((topic, group, r["id"]))
+    with db.write() as c:
+        c.execute(
+            "UPDATE assets SET topic=NULL, group_id=NULL WHERE kind='image' AND (removed=1 OR category<>'ui')"
+            " AND (topic IS NOT NULL OR group_id IS NOT NULL)"
+        )
+        c.executemany("UPDATE assets SET topic=?, group_id=? WHERE id=?", changes)
 
 
 def texture_name_filters(want: frozenset[str], sprites: set[str]) -> list[str] | None:
@@ -82,4 +205,6 @@ def rebuild(db) -> None:
                 changes.append((cat, r["id"]))
     with db.write() as c:
         c.executemany("UPDATE assets SET category=? WHERE id=?", changes)
+    regroup(db)
+    with db.write() as c:
         c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('category_rules', ?)", (RULES_VERSION,))

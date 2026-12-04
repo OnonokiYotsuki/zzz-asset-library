@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__, gamefs, media, tools, unpack
 from . import settings as settings_mod
-from .category import CATEGORIES
+from .category import CATEGORIES, TOPIC_ORDER
 from .db import get_db
 from .jobs import jobs
 
@@ -164,7 +164,7 @@ def _tags_for(db, ids: list[int]) -> dict[int, list[dict]]:
 
 ASSET_FIELDS = (
     "id, kind, name, folder, ext, file, wem_id, bank_id, lang, size, width, height,"
-    " first_version, updated_version, removed, favorite, note, source_id, duration, category"
+    " first_version, updated_version, removed, favorite, note, source_id, duration, category, topic, group_id"
 )
 
 
@@ -180,12 +180,15 @@ def _asset_dict(row) -> dict:
     return a
 
 
-def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category=""):
+def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category="", topic="", merge=False):
     where, params = ["kind=?"], [kind]
     where.append("removed=1" if removed else "removed=0")
     if category:
         where.append("category=?")
         params.append(category)
+    if topic:
+        where.append("(topic=? OR topic LIKE ?)")
+        params += [topic, topic + "/%"]
     if q:
         for word in q.split():
             like = f"%{word}%"
@@ -205,7 +208,16 @@ def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category=""
     if updated_in:
         where.append("updated_version=? AND first_version<>?")
         params += [updated_in, updated_in]
-    return " AND ".join(where), params
+    cond = " AND ".join(where)
+    if merge and kind == "image" and not (q or folder or tag or fav or new_in or updated_in):
+        cond += " AND (group_id IS NULL OR group_id=id)"  # 同一组的种类和小类都一样，只看代表图就行
+    elif merge and kind == "image":
+        # 同一组只留一张：优先代表图；代表图不符合条件时，留符合条件里最大的
+        cond = (
+            "id IN (SELECT id FROM (SELECT id, MAX(COALESCE(group_id=id, 1)*1e12 + COALESCE(width*height, 0))"
+            f" FROM assets WHERE {cond} GROUP BY COALESCE(group_id, id)))"
+        )
+    return cond, params
 
 
 SORTS = {
@@ -217,8 +229,9 @@ SORTS = {
 }
 
 
-def _order(kind: str, sort: str) -> str:
-    order = SORTS.get(sort, SORTS["folder"])
+def _order(kind: str, sort: str, topic: str = "") -> str:
+    # 同一段剧情的图散在很多目录里，按名字排才是剧情顺序
+    order = SORTS["name"] if topic and sort == "folder" else SORTS.get(sort, SORTS["folder"])
     if kind == "audio":
         order = order.replace("name COLLATE NOCASE", "wem_id")
     return order
@@ -235,21 +248,32 @@ def list_assets(
     updated_in: str = "",
     removed: bool = False,
     category: str = "",
+    topic: str = "",
+    merge: bool = False,
     sort: str = "folder",
     offset: int = 0,
     limit: int = Query(100, le=500),
 ):
     db = DB()
-    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category)
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge)
     total = db.one(f"SELECT COUNT(*) n FROM assets WHERE {where}", params)["n"]
     rows = db.query(
-        f"SELECT {ASSET_FIELDS} FROM assets WHERE {where} ORDER BY {_order(kind, sort)} LIMIT ? OFFSET ?",
+        f"SELECT {ASSET_FIELDS} FROM assets WHERE {where} ORDER BY {_order(kind, sort, topic)} LIMIT ? OFFSET ?",
         (*params, limit, offset),
     )
     items = [_asset_dict(r) for r in rows]
     tags = _tags_for(db, [i["id"] for i in items])
+    groups = [i["group_id"] for i in items if i["group_id"]] if merge else []
+    sizes = {
+        r["group_id"]: r["n"]
+        for r in db.query(
+            f"SELECT group_id, COUNT(DISTINCT name) n FROM assets WHERE group_id IN ({','.join('?' * len(groups))}) GROUP BY group_id",
+            groups,
+        )
+    }
     for i in items:
         i["tags"] = tags[i["id"]]
+        i["sizes"] = sizes.get(i["group_id"], 1)  # 有几种大小
     return {"total": total, "items": items}
 
 
@@ -264,21 +288,23 @@ def list_asset_ids(
     updated_in: str = "",
     removed: bool = False,
     category: str = "",
+    topic: str = "",
+    merge: bool = False,
 ):
     """当前筛选条件下的全部 id，用于“全选”。"""
-    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category)
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge)
     return [r["id"] for r in DB().query(f"SELECT id FROM assets WHERE {where} LIMIT 200000", params)]
 
 
 @app.get("/api/folders")
-def folders(kind: str = "image", category: str = ""):
-    where, params = _filters(kind, "", "", None, False, "", "", False, category)
+def folders(kind: str = "image", category: str = "", topic: str = ""):
+    where, params = _filters(kind, "", "", None, False, "", "", False, category, topic)
     rows = DB().query(f"SELECT folder, COUNT(*) n FROM assets WHERE {where} GROUP BY folder", params)
     return [{"path": r["folder"], "count": r["n"]} for r in rows]
 
 
 @app.get("/api/stats")
-def stats(kind: str = "image"):
+def stats(kind: str = "image", merge: bool = False):
     db = DB()
     counts = {r["kind"]: r["n"] for r in db.query("SELECT kind, COUNT(*) n FROM assets WHERE removed=0 GROUP BY kind")}
     baseline = db.one("SELECT value FROM meta WHERE key='baseline_version'")
@@ -289,13 +315,19 @@ def stats(kind: str = "image"):
         )
     ]
     favs = db.one("SELECT COUNT(*) n FROM assets WHERE favorite=1 AND removed=0 AND kind=?", (kind,))["n"]
-    categories = {
-        r["category"]: r["n"]
-        for r in db.query("SELECT category, COUNT(*) n FROM assets WHERE kind='image' AND removed=0 GROUP BY category")
-    }
+    categories: dict = {}
+    topics: dict = {}
+    for r in db.query(
+        f"SELECT category, topic, {'SUM(COALESCE(group_id=id, 1))' if merge else 'COUNT(*)'} n"
+        " FROM assets WHERE kind='image' AND removed=0 GROUP BY category, topic"
+    ):
+        categories[r["category"]] = categories.get(r["category"], 0) + r["n"]
+        if r["topic"]:
+            topics[r["topic"]] = r["n"]
     return {
         "counts": counts,
         "categories": categories,
+        "topics": dict(sorted(topics.items(), key=lambda x: TOPIC_ORDER.get(x[0], 0))),
         "favorites": favs,
         "baseline": baseline["value"] if baseline else None,
         "versions": versions,
@@ -317,6 +349,14 @@ def get_asset(asset_id: int):
     src = db.one("SELECT key, location, first_version, updated_version FROM sources WHERE id=?", (a["source_id"],))
     a["source"] = dict(src) if src else None
     a["tags"] = _tags_for(db, [asset_id])[asset_id]
+    a["versions"] = [
+        dict(r)
+        for r in db.query(
+            "SELECT MIN(id) id, name, folder, width, height, size FROM assets WHERE group_id=? AND removed=0"
+            " GROUP BY name, width, height, size ORDER BY width*height DESC, id",
+            (a["group_id"],),
+        )
+    ]
     a["export_name"] = media.export_name(a, a["kind"] == "video" and bool(S().hoyo_usm_command()))
     a["video_playable"] = bool(S().hoyo_usm_command())
     return a

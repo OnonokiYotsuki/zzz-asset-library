@@ -82,5 +82,20 @@ export const IMAGE_CATEGORIES = [
   { value: 'other', label: '其他', hint: '色带、无名小图和认不出的' },
 ]
 
+// 普通图片的小类
+export const IMAGE_TOPICS = [
+  { value: 'story', label: '剧情插图', hint: '按剧情代号分开' },
+  { value: 'dialog', label: '对话背景', hint: '按地点分开' },
+  { value: 'scene', label: '场景', hint: '加载图、各时段的街区和关卡' },
+  { value: 'role', label: '角色', hint: '立绘、头像、意象影画、NPC' },
+  { value: 'bangboo', label: '邦布' },
+  { value: 'monster', label: '敌人' },
+  { value: 'weapon', label: '音擎和驱动盘' },
+  { value: 'collect', label: '名片、壁纸、收藏', hint: '还有表情、挂件、头像道具' },
+  { value: 'interknot', label: '绳网' },
+  { value: 'tutorial', label: '教程' },
+  { value: 'misc', label: '其他界面', hint: '按钮、边框、文字等' },
+]
+
 // 缩略图长期缓存，图片更新后大小会变，网址也跟着变
 export const thumbUrl = (a) => `/api/assets/${a.id}/thumb?v=${a.size}`

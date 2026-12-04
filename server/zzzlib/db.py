@@ -95,6 +95,8 @@ CREATE TABLE IF NOT EXISTS runs (
 MIGRATIONS = [
     ("assets", "duration", "REAL"),  # 视频时长（秒）
     ("assets", "category", "TEXT"),  # 图片种类，见 category.py
+    ("assets", "topic", "TEXT"),  # 普通图片的小类，如 story/C02a
+    ("assets", "group_id", "INTEGER"),  # 同一张图的不同版本共用代表图的 id，单独的图为空
     ("sources", "categories", "TEXT"),  # .blk 已导出过的图片种类（逗号分隔），空表示全部
 ]
 
@@ -110,9 +112,10 @@ class Database:
             for table, name, decl in MIGRATIONS:
                 if name not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
-            c.execute("CREATE INDEX IF NOT EXISTS idx_assets_category ON assets(kind, removed, category)")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_assets_topic ON assets(kind, removed, category, topic, group_id)")
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_kind_version ON assets(kind, first_version)")
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_favorite ON assets(kind, removed) WHERE favorite=1")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_assets_group ON assets(group_id) WHERE group_id IS NOT NULL")
         category.rebuild(self)
 
     def connect(self) -> sqlite3.Connection:
