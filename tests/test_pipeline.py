@@ -459,6 +459,44 @@ def test_unpack_selected_categories(env, monkeypatch):
     assert c.get("/api/stats").json()["categories"] == {"ui": 2, "model": 2, "fx": 1}
 
 
+def test_unpack_selected_topics(env, monkeypatch):
+    """只解包某个种类里的几个小类。"""
+    tmp, settings = env
+    blk = "Sprite/IconRole01.png|8|8\nSprite/Btn_Ok.png|8|8\nTexture2D/Monster_A_D.png|16|16\nTexture2D/Device_B_D.png|4|4"
+    game = make_game(tmp, {"1.blk": blk})
+    settings.save({"game_dir": str(game), "library_dir": str(tmp / "lib"), "animestudio_cli": tool_path(tmp, "fake_animestudio.py")})
+    from fastapi.testclient import TestClient
+    from zzzlib import unpack
+    from zzzlib.app import app
+
+    build = unpack.build_cli_command
+    monkeypatch.setattr(
+        unpack, "build_cli_command",
+        lambda *a, **k: [sys.executable, str(Path(__file__).with_name("fake_animestudio.py")), *build(*a, **k)[1:]],
+    )
+    c = TestClient(app)
+
+    def run(cats, **extra):
+        assert c.post("/api/job/unpack", json={"kinds": ["image"], "categories": cats, **extra}).status_code == 200
+        while c.get("/api/job").json()["status"] == "running":
+            time.sleep(0.05)
+        assert c.get("/api/job").json()["status"] == "done", c.get("/api/job").json()["log"]
+        return sorted(a["name"] for a in c.get("/api/assets", params={"kind": "image"}).json()["items"])
+
+    assert c.post("/api/job/unpack", json={"kinds": ["image"], "categories": ["ui/没有这个"]}).status_code == 400
+    assert run(["ui/role", "model/敌人"]) == ["IconRole01.png", "Monster_A_D.png"]
+    assert c.get("/api/settings").json()["image_categories"] == ["ui/role", "model/敌人"]
+    # 多勾了自动补上；少勾后强制重做，没勾的保留
+    assert run(["ui", "model/敌人"]) == ["Btn_Ok.png", "IconRole01.png", "Monster_A_D.png"]
+    assert run(["model/道具"], force=True) == ["Btn_Ok.png", "Device_B_D.png", "IconRole01.png", "Monster_A_D.png"]
+
+    # 一个种类的小类全选上，就记成整个种类
+    types = c.get("/api/image-types").json()
+    assert {t["id"] for t in types["model"] if t["size"]} == {"model/敌人", "model/道具"}
+    run([t["id"] for t in types["model"]])
+    assert c.get("/api/settings").json()["image_categories"] == ["model"]
+
+
 def test_topic_rules():
     from zzzlib.category import topic_of
 

@@ -16,6 +16,7 @@ async function request(method, url, body) {
     throw new Error(msg)
   }
   const ct = r.headers.get('content-type') || ''
+  if (ct.includes('html')) throw new Error('后端还是旧版本，重启后才能用') // 没有的接口会返回网页
   return ct.includes('json') ? r.json() : r
 }
 

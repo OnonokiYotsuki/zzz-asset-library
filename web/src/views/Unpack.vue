@@ -42,11 +42,17 @@
             <small v-if="left(k.src)" class="left">{{ left(k.src) }}</small>
           </button>
         </div>
-        <template v-if="kinds.includes('image')">
-          <h3>图片种类 <button @click="categories = IMAGE_CATEGORIES.map((c) => c.value)">全选</button><button @click="categories = ['ui']">只要普通图片</button></h3>
-          <div class="cats">
-            <button v-for="c in IMAGE_CATEGORIES" :key="c.value" class="plain" :aria-pressed="categories.includes(c.value)" :title="c.hint" @click="categories = flip(categories, c.value)">{{ c.label }}</button>
+        <template v-if="kinds.includes('image') && types">
+          <h3>图片种类 <button @click="picked = all">全选</button><button @click="picked = units('ui')">只要普通图片</button><button @click="picked = []">清空</button></h3>
+          <div class="cats" :class="{ fine }">
+            <template v-for="c in IMAGE_CATEGORIES" :key="c.value">
+              <button class="plain" :aria-pressed="state(c.value)" :title="c.hint" @click="flipAll(c.value)">{{ c.label }}<small v-if="fine">{{ sizeOf(types[c.value]) }}</small></button>
+              <div v-if="fine">
+                <button v-for="t in types[c.value]" :key="t.id" :aria-pressed="picked.includes(t.id)" @click="picked = flip(picked, t.id)">{{ topicLabel(t.id.split('/')[1]) }}<small>{{ sizeOf([t]) }}</small></button>
+              </div>
+            </template>
           </div>
+          <p v-if="fine && sizeOf(Object.values(types).flat())" class="dim">数字是已经解出来的大小。</p>
         </template>
         <p class="dim">
           {{ hasDone ? '只处理新增或变化过的文件。没选的不会导出，已经解出来的会保留。' : '第一次要处理约 1 万个文件，需要较长时间。中途关掉也没关系，下次会接着做。' }}
@@ -84,7 +90,7 @@
 <script setup>
 import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 import { NPopconfirm } from 'naive-ui'
-import { api, IMAGE_CATEGORIES, num } from '../api'
+import { api, formatSize, IMAGE_CATEGORIES, num, topicLabel } from '../api'
 import { msg } from '../store'
 import { Ico } from '../ui'
 import SidePage from '../components/SidePage.vue'
@@ -101,12 +107,39 @@ const check = ref(null)
 const summary = ref({})
 const counts = ref({})
 const kinds = ref(['image', 'audio', 'video'])
-const categories = ref(IMAGE_CATEGORIES.map((c) => c.value))
+const types = ref(null) // 每个图片种类能单独选的小类
+const picked = ref([])
 const flip = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v])
+
+const units = (cat) => types.value[cat].map((t) => t.id)
+const all = computed(() => IMAGE_CATEGORIES.flatMap((c) => units(c.value)))
+const fine = computed(() => all.value.length > IMAGE_CATEGORIES.length)
+function state(cat) {
+  const n = units(cat).filter((u) => picked.value.includes(u)).length
+  return n === units(cat).length ? 'true' : n ? 'mixed' : 'false'
+}
+function flipAll(cat) {
+  const rest = picked.value.filter((u) => !units(cat).includes(u))
+  picked.value = state(cat) === 'true' ? rest : [...rest, ...units(cat)]
+}
+function sizeOf(list) {
+  const size = list.reduce((n, t) => n + t.size, 0)
+  return size ? formatSize(size) : ''
+}
+async function loadTypes() {
+  const [s, t] = await Promise.all([
+    api.get('/api/settings'),
+    // 后端还没重启成新版时，只能选大类
+    api.get('/api/image-types').catch(() => Object.fromEntries(IMAGE_CATEGORIES.map((c) => [c.value, [{ id: c.value }]]))),
+  ])
+  types.value = t
+  const on = s.image_categories
+  picked.value = on ? IMAGE_CATEGORIES.flatMap((c) => units(c.value).filter((u) => on.includes(c.value) || on.includes(u))) : all.value
+}
 
 const running = computed(() => job.value?.status === 'running')
 const hasDone = computed(() => KINDS.some((k) => summary.value.counts?.[k.src]?.done))
-const ready = computed(() => kinds.value.length && (!kinds.value.includes('image') || categories.value.length))
+const ready = computed(() => kinds.value.length && (!kinds.value.includes('image') || picked.value.length))
 const problem = computed(() => {
   const c = check.value
   if (!c) return ''
@@ -131,7 +164,7 @@ async function work(fn) {
 }
 const loadSummary = () => work(async () => { summary.value = await api.get('/api/sources/summary') })
 const loadCounts = () => work(async () => { counts.value = (await api.get('/api/stats')).counts })
-const start = (force = false) => work(() => api.post('/api/job/unpack', { kinds: kinds.value, categories: categories.value, force }))
+const start = (force = false) => work(() => api.post('/api/job/unpack', { kinds: kinds.value, categories: picked.value, force }))
 const cancel = () => work(() => api.post('/api/job/cancel'))
 
 let timer
@@ -139,7 +172,7 @@ onMounted(() => {
   loadSummary()
   loadCounts()
   work(async () => { check.value = await api.get('/api/settings/check') })
-  work(async () => { categories.value = (await api.get('/api/settings')).image_categories || categories.value })
+  work(loadTypes)
   timer = setInterval(() => { if (running.value) loadSummary() }, 5000)
 })
 const off = inject('onJobFinished')(() => { loadSummary(); loadCounts() })
@@ -177,7 +210,16 @@ li b { display: inline-block; width: 5em; color: var(--lime); }
 .kinds .left { font-weight: 800; }
 h3 { display: flex; align-items: center; gap: 14px; margin: 22px 0 10px; font-size: 15px; }
 h3 button { font-size: 13px; font-weight: 700; text-decoration: underline; }
-.cats { display: flex; flex-wrap: wrap; gap: 7px; }
+.cats, .cats div { display: flex; flex-wrap: wrap; gap: 7px; }
+.fine { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 12px 16px; align-items: start; }
+.fine .plain { justify-content: space-between; }
+.fine small { font-weight: 400; font-variant-numeric: tabular-nums; }
+.plain[aria-pressed=mixed] { background: var(--lime); }
+.plain[aria-pressed=mixed]:hover { background: #111; }
+.cats div button { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 17px; background: #ebebeb; color: #666; font-weight: 700; }
+.cats div button:hover { background: #dcdcdc; }
+.cats div [aria-pressed=true] { background: var(--lime); color: #111; }
+.cats div [aria-pressed=true]:hover { background: #c6e600; }
 .card > .dim { margin-top: 16px; }
 
 details details { padding: 4px 0; }
@@ -196,5 +238,6 @@ td { border-top: 1px solid #ddd; font-variant-numeric: tabular-nums; }
   .count { font-size: 40px; }
   .count small { font-size: 24px; }
   .go, .again { margin: 0; }
+  .fine { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

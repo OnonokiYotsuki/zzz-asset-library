@@ -17,7 +17,6 @@ from .items import item_name
 from .roles import role_of
 
 CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
-ALL = frozenset(CATEGORIES)
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
 RULES_VERSION = "13"
@@ -161,6 +160,10 @@ MODEL_TOPICS = {"Avatar": "角色模型", "Monster": "敌人模型", "Bangboo": 
 _last = ("场景远景", "动画数据")
 _topics = [t for rules in TOPIC_RULES.values() for t, _ in rules if t not in _last]
 TOPIC_ORDER = {topic: i for i, topic in enumerate(dict.fromkeys([*MODEL_TOPICS.values(), "角色", *_topics, *_last]))}
+# 解包时能单独选的小类：种类 → ["ui/story", …]，只分到第一层
+UNITS = {cat: [f"{cat}/{t}" for t in dict.fromkeys([*(t.split("/")[0] for t, _ in TOPIC_RULES[cat]), "misc" if cat == "ui" else "其他"])]
+         for cat in CATEGORIES}
+ALL = frozenset(u for units in UNITS.values() for u in units)
 SHARED_TOPICS = {"role", "collect", "weapon"}  # 这些名字很独特，不同来源文件里同名的也是同一张图
 _size_word = re.compile(r"_?([Bb]ig|[Ss]mall)(?=\d*(_\d+)?$|_[SABC]$)")
 _mindscape = re.compile(r"^(Mindscape_\d{4})_(?:\w+_)?\d$")  # 同一角色的三张意象影画，有的还带背景图
@@ -196,6 +199,20 @@ def topic_of(name: str, cat: str = "ui") -> str:
             # 同一段剧情的编号有时补零、有时不补
             return f"{topic}/{re.sub(r'(?<=Chapter)0+(?=[0-9])', '', m[1]).replace('Sliver', 'Silver')}"
     return "misc" if cat == "ui" else "其他"
+
+
+def unit_of(name: str, cat: str) -> str:
+    return f"{cat}/{topic_of(name, cat).split('/')[0]}"
+
+
+def expand(chosen) -> frozenset[str]:
+    """chosen 里可以是整个种类（ui），也可以是小类（ui/story），都换成小类。"""
+    return frozenset(u for cat, units in UNITS.items() for u in units if cat in chosen or u in chosen)
+
+
+def shorten(chosen: frozenset[str]) -> list[str]:
+    """整个种类都选了就只写种类，以后规则里多了小类也算选上。"""
+    return [x for cat, units in UNITS.items() for x in ([cat] if chosen.issuperset(units) else [u for u in units if u in chosen])]
 
 
 def find_groups(rows) -> dict[int, list[int]]:
@@ -296,12 +313,17 @@ def texture_name_filters(want: frozenset[str], sprites: set[str]) -> list[str] |
 
     只求不漏，多导出来的会在入库前按 classify 丢掉。
     """
-    if "other" in want:
-        return None
-    rules = [rx for cat, rx in NAME_RULES if cat in want]
-    if "ui" in want and sprites:
-        # 文件名里的特殊字符可能被替换过，统一用 . 匹配
-        rules.append("^(" + "|".join(sorted(re.sub(r"\W|_", ".", s) for s in sprites)) + ")$")
+    rules = []
+    for cat, units in UNITS.items():
+        if units[-1] not in want:  # 没选“其他”，直接用小类的规则
+            rules += [rx.pattern for topic, rx in TOPIC_RULES[cat] if f"{cat}/{topic.split('/')[0]}" in want]
+        elif cat == "other":
+            return None
+        else:
+            rules += [rx for c, rx in NAME_RULES if c == cat]
+            if cat == "ui" and sprites:
+                # 文件名里的特殊字符可能被替换过，统一用 . 匹配
+                rules.append("^(" + "|".join(sorted(re.sub(r"\W|_", ".", s) for s in sprites)) + ")$")
     if sum(map(len, rules)) > 20000:  # Windows 命令行最长约 32000 字符
         return None
     return rules

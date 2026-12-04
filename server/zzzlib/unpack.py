@@ -84,17 +84,16 @@ def sync_sources(db: Database, files: list[gamefs.GameFile], kind: str, version:
     return {"files": len(files), "added": added, "changed": changed, "removed": removed, "pending": pending}
 
 
-def mark_orphans_removed(db: Database, kind: str, categories: frozenset[str] = category.ALL) -> int:
+def mark_orphans_removed(db: Database, kind: str, want: frozenset[str] = category.ALL) -> int:
     """来源文件已从游戏里消失的素材标记为已移除。没在解包的图片种类不动，因为不知道它们是否挪到了别的文件。"""
-    cats = sorted(categories)
-    cond = "" if categories == category.ALL else f" AND category IN ({','.join('?' * len(cats))})"
     with db.write() as c:
-        cur = c.execute(
-            "UPDATE assets SET removed=1, updated_at=datetime('now') WHERE kind=? AND removed=0 AND source_id IN"
-            f" (SELECT id FROM sources WHERE status='removed'){cond}",
-            (kind, *(cats if cond else ())),
-        )
-        return cur.rowcount
+        rows = c.execute(
+            "SELECT id, name, category FROM assets WHERE kind=? AND removed=0 AND source_id IN (SELECT id FROM sources WHERE status='removed')",
+            (kind,),
+        ).fetchall()
+        gone = [(r["id"],) for r in rows if want == category.ALL or category.unit_of(r["name"], r["category"]) in want]
+        c.executemany("UPDATE assets SET removed=1, updated_at=datetime('now') WHERE id=?", gone)
+        return len(gone)
 
 
 def _signed64(v: int | None) -> int | None:
@@ -154,12 +153,12 @@ def build_cli_command(
 
 
 def selected_categories(settings: Settings) -> frozenset[str]:
-    return category.ALL & frozenset(settings.image_categories) or category.ALL
+    return category.expand(settings.image_categories) or category.ALL
 
 
 def done_categories(src) -> frozenset[str]:
     """这个 .blk 已经导出过哪些种类。"""
-    return category.ALL if src["categories"] is None else frozenset(src["categories"].split(","))
+    return category.ALL if src["categories"] is None else category.expand(src["categories"].split(","))
 
 
 def _list_images(staging: Path) -> list[tuple[str, Path]]:
@@ -254,7 +253,7 @@ def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, sr
     sprites |= category.sprite_names((folder, name) for folder, name, _p in produced)
     for folder, name, p in produced:
         cat = category.classify(folder, name, sprites)
-        if cat not in want:
+        if category.unit_of(name, cat) not in want:
             continue
         dest_rel = f"{folder}/{name}" if folder else name
         dest = assets_dir / dest_rel
@@ -287,9 +286,9 @@ def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, sr
             )
             counts[res] += 1
         # 这个文件以前产出过、这次没有的素材 → 标记为已移除（这次没导出的种类不算）
-        old = c.execute("SELECT id, uid, category FROM assets WHERE source_id=? AND removed=0", (src["id"],)).fetchall()
+        old = c.execute("SELECT id, uid, name, category FROM assets WHERE source_id=? AND removed=0", (src["id"],)).fetchall()
         keep = set(uids)
-        gone = [r["id"] for r in old if r["uid"] not in keep and r["category"] in want]
+        gone = [r["id"] for r in old if r["uid"] not in keep and category.unit_of(r["name"], r["category"]) in want]
         for i in range(0, len(gone), 500):
             chunk = gone[i:i + 500]
             c.execute(f"UPDATE assets SET removed=1 WHERE id IN ({','.join('?' * len(chunk))})", chunk)
@@ -297,7 +296,7 @@ def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, sr
         c.execute(
             "UPDATE sources SET status='done', done_fingerprint=fingerprint, error=NULL, categories=?,"
             " asset_count=(SELECT COUNT(*) FROM assets WHERE source_id=? AND removed=0), updated_at=? WHERE id=?",
-            (None if done == category.ALL else ",".join(sorted(done)), src["id"], now(), src["id"]),
+            (None if done == category.ALL else ",".join(category.shorten(done)), src["id"], now(), src["id"]),
         )
     shutil.rmtree(staging, ignore_errors=True)
     return counts

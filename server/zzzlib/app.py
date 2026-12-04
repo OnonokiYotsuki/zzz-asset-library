@@ -10,9 +10,9 @@ from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, frames, gamefs, media, models, tools, unpack, videos, voices
+from . import __version__, category, frames, gamefs, media, models, tools, unpack, videos, voices
 from . import settings as settings_mod
-from .category import CATEGORIES, TOPIC_ORDER
+from .category import TOPIC_ORDER
 from .db import get_db
 from .jobs import jobs
 from .roles import ROLES
@@ -108,6 +108,15 @@ def get_usage():
     return [dict(r) for r in rows]
 
 
+@app.get("/api/image-types")
+def image_types():
+    """解包时能选的图片种类和小类，以及已经解出来的各占多大。"""
+    size = dict.fromkeys(category.ALL, 0)
+    for r in DB().query("SELECT name, category, SUM(size) size FROM assets WHERE kind='image' AND removed=0 GROUP BY category, name"):
+        size[category.unit_of(r["name"], r["category"])] += r["size"]
+    return {cat: [{"id": u, "size": size[u]} for u in units] for cat, units in category.UNITS.items()}
+
+
 @app.get("/api/cache")
 def get_cache():
     return media.cache_usage(S())
@@ -138,7 +147,7 @@ def start_unpack(data: dict = Body(default={})):
         raise HTTPException(400, "请至少选择一种素材")
     s = S()
     if "image" in kinds and "categories" in data:
-        cats = [k for k in CATEGORIES if k in data["categories"]]
+        cats = category.shorten(category.expand(data["categories"]))
         if not cats:
             raise HTTPException(400, "请至少选择一种图片")
         if not jobs.busy():
