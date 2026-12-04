@@ -116,3 +116,18 @@ export const modelThumbs = reactive({})
 export const thumbUrl = (a) => `/api/assets/${a.id}/thumb?v=${a.size}`
 // 列表里的序列帧直接播放；手动改过格子后 frames 会变。f2 对应 frames.py 的 VERSION，一起改，免得浏览器一直用旧动图
 export const cardUrl = (a) => (a.category === 'seq' ? `/api/assets/${a.id}/play?v=${a.size}_${a.frames}_f2` : thumbUrl(a))
+
+export const num = (v) => (v || 0).toLocaleString('en-US')
+export const fileUrl = (id) => `/api/assets/${id}/file`
+export const topicLabel = (t) => IMAGE_TOPICS.find((x) => x.value === t)?.label || t
+
+// 游戏里的文件名看不懂，有台词、角色和小类时用它们当名字
+export function titleOf(a) {
+  if (a.kind === 'audio') return a.note || a.text || a.title || a.name
+  if (a.note || a.title) return a.note || a.title
+  const model = a.model?.name || a.model
+  if (model) return [a.speaker, model].filter(Boolean).join(' ')
+  const sub = a.topic?.split('/')[1]
+  if (a.speaker && sub && a.topic.startsWith('role/')) return `${a.speaker} ${sub}`
+  return a.name.replace(/\.\w+$/, '')
+}

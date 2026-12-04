@@ -1,10 +1,12 @@
 <template>
   <div class="page">
-    <h2>设置</h2>
-    <p class="dim">
-      所有路径都在这里改。素材库只记录相对路径，换了游戏安装位置或把素材库搬到别的盘，改这里的路径就行，不用重新解包，标签和收藏都会保留。
-      相对路径以程序所在文件夹为基准。
-    </p>
+    <header class="page-head">
+      <h2>设置</h2>
+      <p>
+        所有路径都在这里改。素材库只记录相对路径，换了游戏安装位置或把素材库搬到别的盘，改这里的路径就行，不用重新解包，标签和收藏都会保留。
+        相对路径以程序所在文件夹为基准。
+      </p>
+    </header>
 
     <n-card v-if="form" size="small" class="card">
       <n-form label-placement="top">
@@ -211,16 +213,13 @@ onMounted(async () => { await load(); loadCheck(); loadCache() })
 </script>
 
 <style scoped>
-.page { max-width: 900px; margin: 0 auto; padding: 20px 24px 60px; height: 100%; overflow: auto; box-sizing: border-box; color: #e8e8ea; }
-h2 { margin: 0 0 6px; }
 .card { margin-top: 16px; }
 .mt { margin-top: 16px; }
 .small { font-size: 12px; }
 .hint { margin: 0 0 8px; }
 .cache { display: grid; grid-template-columns: 110px 1fr auto; align-items: center; padding: 5px 0; }
-:deep(.ok) { color: #63e2b7; }
+:deep(.ok) { color: #1b7f3b; }
 :deep(.n-form-item-feedback-wrapper) { min-height: 0; margin-bottom: 14px; line-height: 1.7; font-size: 12px; }
 :deep(.ok), :deep(.bad) { word-break: break-all; }
-:deep(.bad) { color: #e88080; }
-a { color: var(--accent); }
+:deep(.bad) { color: #c62828; }
 </style>

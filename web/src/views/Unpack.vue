@@ -1,10 +1,12 @@
 <template>
   <div class="page">
-    <h2>解包</h2>
-    <p class="dim">
-      从游戏文件里解出图片、建立音频索引。只会处理新增或变化过的文件，游戏更新后再点一次即可。
-      中途关掉也没关系，下次会接着做。
-    </p>
+    <header class="page-head">
+      <h2>解包</h2>
+      <p>
+        从游戏文件里解出图片、建立音频索引。只会处理新增或变化过的文件，游戏更新后再点一次即可。
+        中途关掉也没关系，下次会接着做。
+      </p>
+    </header>
 
     <n-card size="small" class="card">
       <div class="status">
@@ -183,14 +185,12 @@ onUnmounted(() => { clearInterval(timer); off() })
 </script>
 
 <style scoped>
-.page { max-width: 1000px; margin: 0 auto; padding: 20px 24px 60px; height: 100%; overflow: auto; box-sizing: border-box; color: #e8e8ea; }
-h2 { margin: 0 0 6px; }
 .card { margin-top: 16px; }
 .status { display: grid; grid-template-columns: 2fr 1fr 1.5fr 1.5fr; gap: 16px; font-size: 13px; }
 .status > div > div:last-child { word-break: break-all; }
 .label { font-size: 12px; color: var(--text-dim); margin-bottom: 2px; }
-.ok { color: #63e2b7; }
-.bad { color: #e88080; }
+.ok { color: #1b7f3b; }
+.bad { color: #c62828; }
 .mt { margin-top: 12px; }
 .cats { margin-top: 12px; padding: 10px 12px; background: var(--panel-2); border-radius: 8px; }
 .cats .label { display: flex; gap: 10px; margin-bottom: 6px; }
@@ -199,10 +199,9 @@ h2 { margin: 0 0 6px; }
 .phase { margin-bottom: 8px; }
 .stats { margin-top: 10px; font-size: 13px; display: flex; gap: 24px; }
 .log {
-  margin: 12px 0 0; max-height: 260px; overflow: auto; background: #0c0d0f; padding: 10px; border-radius: 6px;
+  margin: 12px 0 0; max-height: 260px; overflow: auto; background: #111; color: #eee; padding: 10px; border-radius: 6px;
   font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all;
 }
 .err { margin-bottom: 8px; }
-.err pre { margin: 4px 0; font-size: 11px; white-space: pre-wrap; color: #e88080; }
-a { color: var(--accent); }
+.err pre { margin: 4px 0; font-size: 11px; white-space: pre-wrap; color: #c62828; }
 </style>

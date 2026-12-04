@@ -1,8 +1,7 @@
 <template>
-  <div class="wrap" :class="{ compact }">
+  <div class="wrap">
     <div ref="stage" class="stage">
       <div v-if="status" class="status">{{ status }}</div>
-      <n-button v-if="compact" class="big" size="tiny" secondary @click="emit('big')">放大</n-button>
     </div>
     <div class="side">
       <n-select
@@ -20,13 +19,12 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { NButton, NCheckbox, NSelect } from 'naive-ui'
+import { NCheckbox, NSelect } from 'naive-ui'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { api } from '../api'
 import { createStage } from '../model3d'
 
-const props = defineProps({ assetId: Number, compact: Boolean })
-const emit = defineEmits(['big'])
+const props = defineProps({ assetId: Number })
 const stage = ref(null)
 const models = ref([])
 const current = ref(0)
@@ -143,20 +141,15 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.wrap { display: flex; gap: 14px; height: min(70vh, 720px); }
-.stage { position: relative; flex: 1; min-width: 0; border-radius: 8px; overflow: hidden; background: #3a3c42; }
+.wrap { display: flex; gap: 10px; }
+.stage { position: relative; flex: 1; min-width: 0; border-radius: 20px; overflow: hidden; background: #3a3c42; }
 .stage :deep(canvas) { display: block; cursor: grab; }
 .status { position: absolute; inset: auto 0 12px; text-align: center; font-size: 13px; pointer-events: none; }
-.side { width: 210px; display: flex; flex-direction: column; gap: 6px; overflow: auto; font-size: 13px; }
+.side { width: 190px; max-height: 100%; align-self: end; padding: 14px; border-radius: 20px; background: #fff; color: #111; display: flex; flex-direction: column; gap: 6px; overflow: auto; font-size: 13px; }
 .name { font-weight: 600; word-break: break-all; }
-.bad { color: #e88080; }
-.big { position: absolute; top: 8px; right: 8px; }
-.compact { flex-direction: column; height: auto; }
-.compact .stage { flex: none; height: 420px; }
-.compact .side { width: auto; flex-flow: row wrap; gap: 4px 12px; }
-.compact .side > :first-child, .compact .side > p { width: 100%; margin: 0; }
-@media (max-width: 700px) {
-  .wrap:not(.compact) { flex-direction: column; height: 78vh; }
-  .wrap:not(.compact) .side { width: auto; max-height: 30%; }
+.bad { color: #c62828; }
+@media (max-width: 800px) {
+  .wrap { flex-direction: column; }
+  .side { width: auto; max-height: 30%; align-self: auto; }
 }
 </style>

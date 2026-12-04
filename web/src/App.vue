@@ -1,60 +1,68 @@
 <template>
-  <n-config-provider :theme="darkTheme" :theme-overrides="overrides" :locale="zhCN" :date-locale="dateZhCN">
+  <n-config-provider :theme-overrides="theme" :locale="zhCN" :date-locale="dateZhCN">
     <n-message-provider>
-      <n-dialog-provider>
-        <div class="shell">
-          <header class="top">
-            <div class="brand">ZZZ <span>素材库</span></div>
-            <nav>
-              <router-link to="/" exact-active-class="on">素材库</router-link>
-              <router-link to="/unpack" active-class="on">解包</router-link>
-              <router-link to="/settings" active-class="on">设置</router-link>
-            </nav>
-            <div class="job" v-if="job && job.status === 'running'" @click="$router.push('/unpack')">
-              <n-spin :size="14" />
-              <span>{{ job.title }}：{{ job.phase }}</span>
-              <span v-if="job.total && job.kind !== 'tools'" class="dim">{{ job.done }}/{{ job.total }}</span>
-            </div>
-          </header>
-          <main class="main">
-            <router-view v-slot="{ Component }">
-              <keep-alive include="Library"><component :is="Component" /></keep-alive>
-            </router-view>
-          </main>
-        </div>
-      </n-dialog-provider>
+      <div class="shell">
+        <header class="top">
+          <router-link class="logo" to="/" aria-label="角色"><img :src="logo" alt="绝区零" /></router-link>
+          <nav class="tabs">
+            <router-link to="/" :aria-current="/^(cast|role)$/.test(route.name) || null">角色</router-link>
+            <router-link v-for="[k, name] in KINDS" :key="k" :to="lastPath[k] || `/${k}`" :aria-current="route.params.kind === k || null">{{ name }}</router-link>
+          </nav>
+          <router-link v-if="job?.status === 'running'" class="job" to="/unpack">
+            <n-spin :size="14" stroke="#d8fa00" />
+            <span class="ellipsis">{{ job.title }}：{{ job.phase }}</span>
+            <b v-if="job.total && job.kind !== 'tools'">{{ job.done }}/{{ job.total }}</b>
+          </router-link>
+          <button class="seek" aria-label="查找" @click="finding = true"><ico i="search" /><span>找角色、图片、台词</span><kbd>Ctrl K</kbd></button>
+          <nav class="tabs small"><router-link to="/unpack">解包</router-link><router-link to="/settings">设置</router-link></nav>
+        </header>
+        <main class="main">
+          <router-view v-slot="{ Component }">
+            <keep-alive include="Cast,Browse"><component :is="Component" /></keep-alive>
+          </router-view>
+        </main>
+        <tray />
+        <viewer v-if="view" />
+        <finder v-model:show="finding" />
+      </div>
     </n-message-provider>
   </n-config-provider>
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, provide, ref } from 'vue'
-import {
-  NConfigProvider, NMessageProvider, NDialogProvider, NSpin,
-  darkTheme, zhCN, dateZhCN,
-} from 'naive-ui'
+import { onMounted, onUnmounted, provide, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { NConfigProvider, NMessageProvider, NSpin, zhCN, dateZhCN } from 'naive-ui'
 import { api } from './api'
+import { loadCast, loadTags, msg, stopAudio, view } from './store'
+import { Ico, theme } from './ui'
+import Finder from './components/Finder.vue'
+import Tray from './components/Tray.vue'
+import Viewer from './components/Viewer.vue'
+import logo from './assets/logo.png'
 
-const overrides = {
-  common: {
-    primaryColor: '#f5c400',
-    primaryColorHover: '#ffd633',
-    primaryColorPressed: '#d6ab00',
-    primaryColorSuppl: '#f5c400',
-    bodyColor: '#121316',
-    cardColor: '#1b1c21',
-    modalColor: '#1b1c21',
-    popoverColor: '#23252b',
-    borderRadius: '6px',
-  },
-  Button: { textColorPrimary: '#111', textColorHoverPrimary: '#111', textColorPressedPrimary: '#111', textColorFocusPrimary: '#111' },
-}
+const KINDS = [['image', '图片'], ['video', '视频'], ['audio', '音频']]
+const route = useRoute()
+const finding = ref(false)
+
+// 图片、视频、音频各记各的位置，切回来还在原处
+const lastPath = reactive({})
+watch(() => route.fullPath, () => {
+  if (route.params.kind) lastPath[route.params.kind] = route.fullPath
+  view.value = null
+  if (route.path === '/unpack' || route.path === '/settings') stopAudio()
+})
 
 // 全局任务状态：每秒轮询一次，所有页面共享
 const job = ref(null)
 const jobListeners = new Set()
 provide('job', job)
 provide('onJobFinished', (fn) => { jobListeners.add(fn); return () => jobListeners.delete(fn) })
+jobListeners.add((j) => {
+  if (j.kind === 'unpack' || j.kind === 'tools') { loadCast(); loadTags() }
+  const out = j.stats?.export
+  if (out) msg[out.failed ? 'warning' : 'success'](`已导出 ${out.ok} 个到 ${out.target}${out.failed ? `，失败 ${out.failed} 个` : ''}`)
+})
 
 let timer
 async function poll() {
@@ -66,29 +74,40 @@ async function poll() {
     }
   } catch {}
 }
-onMounted(() => { poll(); timer = setInterval(poll, 1000) })
-onUnmounted(() => clearInterval(timer))
+function onKey(e) {
+  const typing = e.target.closest?.('input, textarea, [contenteditable]')
+  if (((e.ctrlKey || e.metaKey) && e.key === 'k') || (e.key === '/' && !typing)) { e.preventDefault(); finding.value = true }
+}
+onMounted(() => { loadCast(); loadTags(); poll(); timer = setInterval(poll, 1000); addEventListener('keydown', onKey) })
+onUnmounted(() => { clearInterval(timer); removeEventListener('keydown', onKey) })
 </script>
 
 <style scoped>
 /* 外层的 n-config-provider 没有高度，用 100% 会被内容撑开，列表就会一直加载下去 */
-.shell { display: flex; flex-direction: column; height: 100vh; color: #e8e8ea; }
-.top {
-  display: flex; align-items: center; gap: 28px; height: 52px; padding: 0 20px;
-  background: #0c0d0f; border-bottom: 1px solid var(--border); flex-shrink: 0;
-}
-.brand { font-weight: 800; font-size: 18px; letter-spacing: 1px; color: var(--accent); }
-.brand span { color: #e8e8ea; font-weight: 600; margin-left: 4px; }
-nav { display: flex; gap: 4px; }
-nav a {
-  color: var(--text-dim); text-decoration: none; padding: 6px 14px; border-radius: 6px; font-size: 14px;
-}
-nav a:hover { color: #fff; background: var(--panel-2); }
-nav a.on { color: #111; background: var(--accent); font-weight: 600; }
-.job {
-  margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;
-  padding: 4px 12px; border-radius: 6px; background: var(--panel-2); max-width: 50%;
-}
-.job span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell { display: flex; flex-direction: column; height: 100vh; }
+.top { position: relative; z-index: 30; flex: none; display: flex; align-items: center; gap: 12px; height: 58px; padding: 0 24px; background: #000; color: #fff; }
+.logo { position: relative; flex: none; width: 92px; height: 58px; }
+.logo img { position: absolute; top: 4px; left: 0; width: 88px; }
+.tabs { flex: none; display: flex; gap: 2px; }
+.tabs a { height: 34px; padding: 0 17px; border-radius: 17px; color: #a5a5a5; font-size: 15px; font-weight: 900; line-height: 34px; text-decoration: none; white-space: nowrap; }
+.tabs a:hover { color: #fff; }
+.tabs a[aria-current] { background: #fff; color: #111; }
+.small a { padding: 0 12px; font-size: 14px; }
+.job { display: flex; align-items: center; gap: 8px; max-width: 320px; margin-left: auto; color: #fff; font-size: 13px; text-decoration: none; }
+.job b { font: 15px/1 var(--num); color: var(--lime); }
+.seek { flex: 0 1 260px; display: flex; align-items: center; gap: 10px; height: 38px; margin-left: auto; padding: 0 14px; border-radius: 19px; background: #262626; color: #b5b5b5; white-space: nowrap; }
+.job + .seek { margin-left: 0; }
+.seek:hover { background: #333; color: #fff; }
+.seek span { overflow: hidden; }
+.seek kbd { margin-left: auto; }
 .main { flex: 1; min-height: 0; }
+@media (max-width: 1000px) {
+  .top { gap: 8px; padding: 0 14px; }
+  .seek { flex: none; width: 46px; }
+  .seek span, .seek kbd, .job span { display: none; }
+}
+@media (max-width: 620px) {
+  .top { gap: 2px; }
+  .tabs a { padding: 0 9px; }
+}
 </style>

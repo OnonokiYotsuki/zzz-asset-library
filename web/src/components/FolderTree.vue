@@ -3,6 +3,7 @@
     <n-input v-model:value="filter" size="small" clearable placeholder="筛选目录" />
     <div class="tree-wrap">
       <n-tree
+        v-if="treeData.length"
         block-line virtual-scroll :data="treeData" :pattern="filter" :show-irrelevant-nodes="false"
         :selected-keys="modelValue ? [modelValue] : []" :expanded-keys="expanded"
         @update:expanded-keys="(k) => (expanded = k)"

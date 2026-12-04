@@ -4,8 +4,21 @@
     {
       "name": "prototypes",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["prototypes/serve.py"],
+      "runtimeArgs": [
+        "prototypes/serve.py"
+      ],
       "port": 8770
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "web",
+        "run",
+        "dev"
+      ],
+      "port": 5173
     }
   ]
 }

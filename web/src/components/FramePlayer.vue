@@ -1,10 +1,10 @@
 <template>
-  <div>
-    <div class="stage checker">
+  <div class="player">
+    <div class="stage">
       <canvas v-show="grid" ref="canvas" title="点击暂停或继续" @click="playing = !playing" />
       <img v-if="!grid && img" :src="img.src" />
     </div>
-    <div v-if="!grid" class="dim small">{{ status }}</div>
+    <div v-if="!grid" class="small">{{ status }}</div>
     <div v-if="grid" class="bar">
       <n-button size="small" type="primary" @click="playing = !playing">{{ playing ? '❚❚ 暂停' : '▶ 播放' }}</n-button>
       <n-slider
@@ -15,7 +15,6 @@
     </div>
     <div class="bar">
       <n-select v-if="grid" v-model:value="fps" size="small" class="fps" :options="FPS" />
-      <n-button v-if="grid" size="small" @click="emit('sheet')">看整张图</n-button>
       <n-button size="small" quaternary :disabled="!img" @click="editing = !editing">调整格子</n-button>
     </div>
     <div v-if="editing" class="bar small">
@@ -37,7 +36,7 @@ import { NButton, NInputNumber, NSelect, NSlider, useMessage } from 'naive-ui'
 import { api } from '../api'
 
 const props = defineProps({ asset: Object })
-const emit = defineEmits(['sheet', 'info', 'edited'])
+const emit = defineEmits(['info', 'edited'])
 const msg = useMessage()
 const FPS = [8, 12, 15, 24, 30, 60].map((value) => ({ value, label: `每秒 ${value} 帧` }))
 const URL = `/api/assets/${props.asset.id}/frames`
@@ -115,11 +114,12 @@ onUnmounted(() => { gone = true; cancelAnimationFrame(raf) })
 </script>
 
 <style scoped>
-.stage { border-radius: 8px; height: 320px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.player { display: flex; flex-direction: column; }
+.stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .stage canvas { width: 100%; height: 100%; object-fit: contain; cursor: pointer; }
 .stage img { max-width: 100%; max-height: 100%; }
 .small { font-size: 12px; line-height: 1.6; }
-.bar { display: flex; align-items: center; gap: 8px; margin-top: 8px; white-space: nowrap; }
+.bar { display: flex; align-items: center; gap: 8px; width: min(100%, 560px); margin: 8px auto 0; padding: 6px 12px; border-radius: 22px; background: #fff; color: #111; white-space: nowrap; }
 .count { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .fps { width: 130px; }
 </style>
