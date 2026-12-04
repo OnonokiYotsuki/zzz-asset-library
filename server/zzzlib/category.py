@@ -20,7 +20,7 @@ CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
 ALL = frozenset(CATEGORIES)
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
-RULES_VERSION = "10"
+RULES_VERSION = "11"
 
 # 按顺序匹配，先命中先算。这些正则也会传给 AnimeStudio（.NET），只用两边通用的写法
 NAME_RULES = [
@@ -93,7 +93,8 @@ TOPIC_RULES = {cat: [(topic, re.compile(rx)) for topic, rx in rules] for cat, ru
     ],
     "seq": [
         ("空洞电视", r"^(?:EventIcon|EvenIcon|EventState|EventEState|EventVideo|BigTV|TV_|HollowItem|Railroad)"),
-        ("藏品和遗物", r"^(?:Zenkov_Collection|AbyssS2_Relic)"),
+        ("藏品", r"^Zenkov_Collection"),
+        ("遗物", r"^AbyssS2_Relic"),
         ("小游戏", r"_size_[0-9]+_[0-9]+_[0-9]+f$|^Bomberman"),
         ("首领", r"^(?:Ex)?(?:Small|Big)Boss"),
         ("抽卡", r"^Gacha_"),
