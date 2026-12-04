@@ -43,7 +43,7 @@
         <button v-for="v in a.versions" :key="v.id" :class="{ on: isCurrent(v) }" :title="v.folder + '/' + v.name" @click="emit('update:id', v.id)">
           <span class="checker"><img :src="thumbUrl(v)" /></span>
           {{ v.width }}×{{ v.height }}
-          <small class="dim">{{ v.folder.includes('/Texture2D/') ? '带透明边的原图' : v.folder.includes('/Sprite/') ? '裁好的图' : '' }}</small>
+          <small class="dim">{{ versionLabel(v) }}</small>
         </button>
       </div>
 
@@ -128,6 +128,16 @@ const categoryLabel = computed(() => {
 })
 // 完全一样的版本只列一个，所以按内容而不是 id 判断
 const isCurrent = (v) => ['name', 'width', 'height', 'size'].every((k) => v[k] === a.value[k])
+function versionLabel(v) {
+  if (a.value.category === 'ui') {
+    return v.folder.includes('/Texture2D/') ? '带透明边的原图' : v.folder.includes('/Sprite/') ? '裁好的图' : ''
+  }
+  // 序列帧显示名字里不同的部分，如 BagBig
+  const names = a.value.versions.map((x) => x.name.replace(/\.png$/, ''))
+  let n = 0
+  while (names.every((x) => x[n] && x[n] === names[0][n])) n++
+  return v.name.replace(/\.png$/, '').slice(n).replace(/^_/, '') || '原图'
+}
 const tagOptions = computed(() => (props.tags || []).map((t) => ({ label: t.name, value: t.name })))
 
 // 大图先显示缩略图，原图加载好再换上

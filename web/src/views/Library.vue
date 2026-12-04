@@ -139,7 +139,7 @@
             <div class="thumb checker">
               <img :src="thumbUrl(a)" loading="lazy" :alt="a.name" />
               <span v-if="a.favorite" class="fav">★</span>
-              <span v-if="a.sizes > 1" class="sizes">{{ a.sizes }} 种大小</span>
+              <span v-if="a.sizes > 1" class="sizes">{{ a.sizes }} {{ a.category === 'seq' ? '个版本' : '种大小' }}</span>
               <span v-if="selectMode || selected.size" class="check">{{ selected.has(a.id) ? '✓' : '' }}</span>
             </div>
             <div class="meta">

@@ -419,6 +419,30 @@ def test_topic_rules():
     assert {k: topic_of(k[1], k[0]) for k in cases} == cases
 
 
+def test_seq_groups():
+    from zzzlib.category import find_seq_groups
+
+    names = [
+        "Zenkov_Collection_066_Pro", "Zenkov_Collection_066_BagBig", "Zenkov_Collection_066_BagSmall",
+        "Zenkov_Collection_066_Idle", "Zenkov_Collection_066_Idle_NonBG",
+        "Zenkov_Collection_070_BagBig", "Zenkov_Collection_070_0_BagBig", "Zenkov_Collection_070_0_Idle",
+        "SmallBoss005", "SmallBoss005Big", "SmallBoss005Small", "SmallBoss006", "EventIconGrave", "EventIconGrave_Mini",
+    ]
+    size = {"Pro": 4, "Small": 1, "Mini": 1, "Big": 3}
+    rows = [
+        {"id": i, "name": n + ".png", "width": w, "height": w}
+        for i, n in enumerate(names)
+        for w in [next((s for k, s in size.items() if n.endswith(k)), 2)]
+    ]
+    groups = {names[k]: sorted(names[i] for i in ids) for k, ids in find_seq_groups(rows).items()}
+    assert groups == {
+        "Zenkov_Collection_066_BagBig": sorted(names[:5]),
+        "Zenkov_Collection_070_0_BagBig": names[6:8],
+        "SmallBoss005Big": names[8:11],
+        "EventIconGrave": names[12:],
+    }
+
+
 def test_merge_versions(env, monkeypatch):
     """同一张图的不同版本合成一张；重新解包后重算；旧素材库自动归类。"""
     tmp, settings = env

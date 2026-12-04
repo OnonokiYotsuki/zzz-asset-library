@@ -5,7 +5,7 @@
   2. 其余的看文件名
 
 每个种类再按文件名分成小类（topic）。
-普通图片里，同一张图的不同版本归到一组（group_id），其他种类只合并完全一样的图。
+普通图片和序列帧里，同一张图的不同版本归到一组（group_id），其他种类只合并完全一样的图。
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
 ALL = frozenset(CATEGORIES)
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
-RULES_VERSION = "4"
+RULES_VERSION = "5"
 
 # 按顺序匹配，先命中先算。这些正则也会传给 AnimeStudio（.NET），只用两边通用的写法
 NAME_RULES = [
@@ -155,6 +155,8 @@ _topics = [t for rules in TOPIC_RULES.values() for t, _ in rules if t not in _la
 TOPIC_ORDER = {topic: i for i, topic in enumerate(dict.fromkeys(["角色", *_topics, *_last]))}
 SHARED_TOPICS = {"role", "collect"}  # 这些名字很独特，不同来源文件里同名的也是同一张图
 _size_word = re.compile(r"_?([Bb]ig|[Ss]mall)(?=\d*(_\d+)?$)")
+# 序列帧的版本：藏品的背包图、待机、无背景、展示动画，首领的 Big / Small，空洞电视的 Mini
+_seq_version = re.compile(r"(?<=^Zenkov_Collection_\d{3})(_0)?_(Bag|Idle|Pro).*$|_?(Big|Small|Mini)$")
 
 
 def stem(name: str) -> str:
@@ -221,6 +223,21 @@ def find_copies(rows) -> dict[int, list[int]]:
     return {ids[0]: ids for ids in same.values() if len(ids) > 1}
 
 
+def find_seq_groups(rows) -> dict[int, list[int]]:
+    """同一段序列帧的不同版本。名字都很独特，又常分散在几个来源文件里，所以跨文件合并。"""
+    by_base: dict = defaultdict(list)
+    for r in rows:
+        name = stem(r["name"])
+        by_base[_seq_version.sub(lambda m: m[1] or "", name)].append((name, r))
+    out = {}
+    for same in by_base.values():
+        if len({name for name, _ in same}) > 1:
+            # 藏品的展示动画（Pro）最大，但看不清是什么，不当代表图
+            same.sort(key=lambda x: (x[0].endswith("_Pro"), -_area(x[1]), x[0]))
+            out[same[0][1]["id"]] = [r["id"] for _, r in same]
+    return out
+
+
 def _area(r) -> int:
     return (r["width"] or 0) * (r["height"] or 0)
 
@@ -230,14 +247,19 @@ def _similar_shape(a, b) -> bool:
 
 
 def regroup(db) -> None:
-    """重算所有图片的小类和普通图片的分组。解包后、规则变化后调用。"""
+    """重算所有图片的小类和分组。解包后、规则变化后调用。"""
     rows = db.query(
         "SELECT id, name, folder, source_id, width, height, size, category, topic, group_id FROM assets"
         " WHERE kind='image' AND removed=0"
     )
     names = {r["id"]: r["name"] for r in rows}
-    groups = {**find_groups(r for r in rows if r["category"] == "ui"), **find_copies(rows)}
-    cover = {i: k for k, ids in groups.items() for i in ids}
+    cover = {}
+    for groups in (
+        find_copies(rows),
+        find_groups(r for r in rows if r["category"] == "ui"),
+        find_seq_groups(r for r in rows if r["category"] == "seq"),
+    ):
+        cover.update((i, k) for k, ids in groups.items() for i in ids)
     changes = []
     for r in rows:
         group = cover.get(r["id"])
