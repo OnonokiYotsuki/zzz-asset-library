@@ -146,6 +146,7 @@ async function loadPart(p) {
     if (id !== run) return
     const object = new OBJLoader().parse(text)
     object.name = p.name
+    if (p.matrix) object.applyMatrix4(new THREE.Matrix4().set(...p.matrix)) // 有的部件方向和别的不一样，转正
     // 一个部件可以分成几段，每段各用一张贴图
     object.children.forEach((o, i) => {
       const map = maps[Math.min(i, maps.length - 1)] || null

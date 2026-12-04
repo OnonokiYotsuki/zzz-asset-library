@@ -5,6 +5,7 @@
 
 对照表是这样查出来的：
   角色预制体（Avatar_..._Model）→ 部件（SkinnedMeshRenderer）→ 材质 → 主贴图
+少数部件的网格方向或大小和别的部件不同，用共同骨骼的绑定姿势算出修正（matrix）。
 部件的网格常常单独存放，预制体里没有指向它，要按名字找：SeparateMesh_<预制体>_<部件> 或 <部件>。
 """
 from __future__ import annotations
@@ -18,6 +19,7 @@ import threading
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from statistics import median
 
 from . import gamefs
 from .category import stem
@@ -66,6 +68,45 @@ def read_map(path: Path):
                     json.loads(value), json.loads(item['"Name"']),
                     re.split(r"[\\/]", json.loads(item['"Source"']))[-1], int(item['"PathID"']),
                 )
+
+
+def _mul(a: list, b: list) -> list:
+    return [[sum(a[r][i] * b[i][c] for i in range(4)) for c in range(4)] for r in range(4)]
+
+
+def _inverse(m: list) -> list:
+    """旋转、缩放、平移矩阵的逆。"""
+    (a, b, c, x), (d, e, f, y), (g, h, i, z), _ = m
+    det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+    rows = [
+        [(e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det],
+        [(f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det],
+        [(d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det],
+    ]
+    return [[*r, -(r[0] * x + r[1] * y + r[2] * z)] for r in rows] + [[0.0, 0.0, 0.0, 1.0]]
+
+
+def align(parts: dict[str, dict]) -> dict[str, list[float]]:
+    """{部件: {骨骼: 绑定姿势}} → 要修正的部件的矩阵（按行 16 个数，用在导出的 OBJ 上）。
+
+    绑定姿势把网格坐标变成骨骼坐标，两个部件有同一根骨骼，就能算出它们的相对位置。以脸为准，没有脸就以骨骼最多的为准。
+    """
+    left = sorted(parts, key=lambda n: ("Face" not in n, -len(parts[n]), n))
+    out = {}
+    while left:
+        known = dict(parts[left.pop(0)])
+        while name := next((n for n in left if parts[n].keys() & known.keys()), None):
+            left.remove(name)
+            pose = parts[name]
+            found = [_mul(_inverse(known[b]), pose[b]) for b in pose.keys() & known.keys()]
+            m = [[median(f[r][c] for f in found) for c in range(4)] for r in range(4)]  # 个别骨骼的姿势会不一样
+            back = _inverse(m)
+            for b in pose.keys() - known.keys():
+                known[b] = _mul(pose[b], back)
+            if any(abs(m[r][c] - (r == c)) > 0.02 for r in range(4) for c in range(4)):
+                # 导出的 OBJ 左右是反的，矩阵也跟着反
+                out[name] = [round(-m[r][c] if (r == 0) != (c == 0) else m[r][c], 4) + 0.0 for r in range(4) for c in range(4)]
+    return out
 
 
 class Catalog:
@@ -124,6 +165,15 @@ class Catalog:
             out[name] = self.texture.get((tex.get("_MainTex") or {}).get("m_Texture", {}).get("m_PathID"))
         return out
 
+    def _bind_poses(self, blk: str, names: set[str]) -> dict[tuple[str, str], dict]:
+        found = self._export(blk, "--types", "Mesh", "--names", "^(" + "|".join(map(re.escape, sorted(names))) + ")$", "--export_type", "JSON")
+        out = {}
+        for name, data in found.items():
+            d = json.loads(data[0])
+            poses = [[[m[f"M{c}{r}"] for c in range(4)] for r in range(4)] for m in d["m_BindPose"] or []]
+            out[blk, name] = dict(zip(d["m_BoneNameHashes"] or [], poses))
+        return out
+
     def build(self) -> list[dict]:
         with ThreadPoolExecutor(self.settings.workers) as pool:
             blks = sorted({b for found in self.prefab.values() for b in found})
@@ -177,6 +227,26 @@ class Catalog:
                     rows.append({"name": p["name"], "mesh": mesh[0], "file": mesh[1], "textures": textures_})
             if rows:
                 out.append({"name": re.sub(r"^Avatar_(?:Female|Male)_Size\d+_|_Model$", "", name), "parts": sorted(rows, key=lambda r: r["name"])})
+
+        meshes: dict = defaultdict(set)
+        for p in (p for m in out for p in m["parts"]):
+            meshes[p["file"]].add(p["mesh"])
+        self.job.set_phase("核对部件的方向", len(meshes))
+
+        def poses(item):
+            found = self._bind_poses(*item)
+            self.job.step(item[0])
+            return found
+
+        bind: dict = {}
+        with ThreadPoolExecutor(self.settings.workers) as pool:
+            for found in pool.map(poses, meshes.items()):
+                bind.update(found)
+        for m in out:
+            fixes = align({p["name"]: bind.get((p["file"], p["mesh"]), {}) for p in m["parts"]})
+            for p in m["parts"]:
+                if p["name"] in fixes:
+                    p["matrix"] = fixes[p["name"]]
         return out
 
 
@@ -247,7 +317,10 @@ def describe(settings: Settings, db: Database, asset) -> list[dict]:
         body = [p for p in m["parts"] if BODY.search(p["name"]) or not EXTRA.search(p["name"])]
         shown = {p["name"] for p in body or m["parts"]}  # 模型本身就是武器时全部显示
         out.append({"name": m["name"], "parts": [
-            {"name": p["name"], "on": p["name"] in shown, "textures": [ids.get(f"{t}.png") for t in p["textures"]]} for p in m["parts"]
+            {
+                "name": p["name"], "on": p["name"] in shown, "matrix": p.get("matrix"),
+                "textures": [ids.get(f"{t}.png") for t in p["textures"]],
+            } for p in m["parts"]
         ]})
     return out
 

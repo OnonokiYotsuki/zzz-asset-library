@@ -766,3 +766,18 @@ def test_model_map(tmp_path):
     p = tmp_path / "map.json"
     p.write_text(json.dumps([{"Name": "a: b", "Container": "", "Source": "E:\\x\\1.blk", "PathID": -5, "Type": "Mesh"}], indent=2), "utf-8")
     assert list(models.read_map(p)) == [("Mesh", "a: b", "1.blk", -5)]
+
+
+def test_align():
+    """部件和脸有同一根骨骼但方向不同时，算出转正用的矩阵；隔着别的部件连起来的也算。"""
+    from zzzlib import models
+
+    same = [[1.0, 0, 0, 0], [0, 1.0, 0, 0], [0, 0, 1.0, 0], [0, 0, 0, 1.0]]
+    moved = [[1.0, 0, 0, 2], [0, 1.0, 0, 0], [0, 0, 1.0, 0], [0, 0, 0, 1.0]]
+    turned = [[1.0, 0, 0, 0], [0, 0, -1.0, 0], [0, 1.0, 0, 0], [0, 0, 0, 1.0]]
+    parts = {"Body": {1: turned, 2: turned, 3: turned}, "Face": {1: same}, "Tail": {3: turned}, "Hair": {1: same, 4: same}, "Gun": {9: same}, "Hat": {4: moved}}
+    assert models.align(parts) == {
+        "Body": [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1],
+        "Tail": [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1],
+        "Hat": [1, 0, 0, -2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    }
