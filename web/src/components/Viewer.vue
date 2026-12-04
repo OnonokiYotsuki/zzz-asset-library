@@ -1,18 +1,12 @@
 <template>
-  <div ref="root" class="viewer" role="dialog" aria-modal="true" :aria-label="titleOf(card)" tabindex="-1">
+  <div ref="root" class="viewer" :class="{ bare }" role="dialog" aria-modal="true" :aria-label="titleOf(card)" tabindex="-1">
     <div class="stage" @click.self="close">
       <template v-if="a">
-        <frame-player v-if="a.category === 'seq' && !sheet" :key="a.id" :asset="a" @info="(v) => (anim = v)" @edited="refresh" />
+        <frame-player v-if="a.category === 'seq' && !sheet" ref="player" :key="a.id" :asset="a" @info="(v) => (anim = v)" @edited="refresh" />
         <model-viewer v-else-if="in3d" :key="`3d${a.id}`" :asset-id="a.id" />
-        <img v-else-if="a.kind === 'image'" :key="a.id" :class="{ zoom }" :src="imgSrc" :alt="a.name" :style="imgStyle" @click="zoom = !zoom" />
-        <template v-else-if="a.kind === 'video'">
-          <p v-if="!a.video_playable" class="why">游戏视频是加密的。到 <router-link to="/settings">设置</router-link> 里安装 hoyo-usm 后就能在这里直接播放、导出 mp4；现在可以先下载原始 .usm。</p>
-          <p v-else-if="videoError" class="why">{{ videoError }}</p>
-          <template v-else>
-            <video :key="a.id" :src="fileUrl(a.id)" controls autoplay @loadeddata="videoLoading = false" @error="onVideoError" />
-            <p v-if="videoLoading" class="wait">第一次打开需要解密转换，稍等几秒…</p>
-          </template>
-        </template>
+        <zoom-image v-else-if="a.kind === 'image'" :key="a.id" :asset="a" @close="close" @step="step" />
+        <video-player v-else-if="a.kind === 'video' && a.video_playable" :key="`v${a.id}`" ref="player" :asset="a" />
+        <p v-else-if="a.kind === 'video'" class="why">游戏视频是加密的。到 <router-link to="/settings">设置</router-link> 里安装 hoyo-usm 后就能在这里直接播放、导出 mp4；现在可以先下载原始 .usm。</p>
         <div v-else class="voice">
           <button :aria-label="playing === a.id ? '暂停' : '播放'" @click="togglePlay(a)"><ico :i="playing === a.id ? 'pause' : 'play'" :s="44" /></button>
           <p v-if="a.text">{{ a.text }}</p>
@@ -23,14 +17,18 @@
       <button class="nav next" :disabled="view.i >= view.list.length - 1" aria-label="下一个" @click="step(1)"><ico i="right" /></button>
     </div>
 
-    <aside>
-      <button class="x" aria-label="关闭" @click="close"><ico i="x" /></button>
-      <div class="no">{{ view.i + 1 }}</div>
+    <div class="head">
+      <b>{{ view.i + 1 }}</b>
+      <button :aria-pressed="!bare" title="显示或收起信息（I）" aria-label="信息" @click="bare = !bare"><ico i="info" /></button>
+      <button title="关闭（Esc）" aria-label="关闭" @click="close"><ico i="x" /></button>
+    </div>
+    <aside v-show="!bare">
       <template v-if="a">
         <h2>{{ titleOf(a) }}</h2>
-        <div class="acts">
-          <button class="btn" :aria-pressed="picked.has(card.id)" @click="pick(card)"><ico i="check" :s="16" /> {{ picked.has(card.id) ? '取消选中' : '选中' }} <kbd>空格</kbd></button>
-          <button class="btn" :aria-pressed="!!a.favorite" @click="toggleFav"><ico i="star" :s="16" /> {{ a.favorite ? '取消收藏' : '收藏' }} <kbd>F</kbd></button>
+        <div class="acts three">
+          <button class="btn" title="导出到文件夹" @click="exportOne"><ico i="down" :s="16" /> 导出 <kbd>E</kbd></button>
+          <button class="btn" :aria-pressed="picked.has(card.id)" @click="pick(card)"><ico i="check" :s="16" /> 选中 <kbd>S</kbd></button>
+          <button class="btn" :aria-pressed="!!a.favorite" @click="toggleFav"><ico i="star" :s="16" /> 收藏 <kbd>F</kbd></button>
         </div>
         <button v-if="a.category === 'seq' || a.model" class="btn white" @click="sheet = !sheet">{{ a.model ? (sheet ? '看 3D 模型' : '看贴图') : sheet ? '播放动画' : '看整张图' }}</button>
 
@@ -50,7 +48,6 @@
           </template>
           <a class="plain" :href="`${fileUrl(a.id)}?download=true`">{{ a.kind === 'video' ? (a.video_playable ? '下载 mp4' : '下载原始 .usm') : a.category === 'seq' ? '下载原图' : '下载' }}</a>
           <a v-if="a.kind === 'video' && a.video_playable" class="plain" :href="`${fileUrl(a.id)}?download=true&raw=true`">下载原始 .usm</a>
-          <button class="plain" @click="exportOne">导出到文件夹</button>
           <button v-if="a.kind !== 'audio'" class="plain" @click="reveal">在资源管理器中显示</button>
         </div>
 
@@ -64,7 +61,7 @@
       <p v-else-if="failed">{{ failed }}</p>
     </aside>
 
-    <div class="strip">
+    <div class="strip" @wheel.prevent="onStripWheel">
       <button v-for="x in near" :key="x.id" :aria-current="x === card || null" :aria-label="titleOf(x)" @click="goTo(view.list.indexOf(x))">
         <img v-if="x.kind === 'image'" v-tone :src="x.model?.thumb ? `/api/models/${encodeURIComponent(x.model.name)}/thumb?v=${x.model.thumb}` : thumbUrl(x)" alt="" /><video-thumb v-else-if="x.kind === 'video'" :asset="x" /><ico v-else i="audio" />
       </button>
@@ -79,14 +76,18 @@ import { api, fileUrl, formatDuration, formatSize, IMAGE_CATEGORIES, seqFormat, 
 import { decoding, loadTags, merge, msg, pick, picked, playing, tags, togglePlay, view } from '../store'
 import { Ico, vTone } from '../ui'
 import FramePlayer from './FramePlayer.vue'
+import VideoPlayer from './VideoPlayer.vue'
 import VideoThumb from './VideoThumb.vue'
+import ZoomImage from './ZoomImage.vue'
 
 const card = computed(() => view.value.list[view.value.i]) // 列表里的那一项
 const id = ref(null) // 正在看的素材，可能是同一张图的其他版本
 const a = ref(null)
 const failed = ref('')
 const note = ref('')
-const zoom = ref(false)
+const player = ref(null) // 正在播放的视频或序列帧
+const bare = ref(localStorage.getItem('zzz.bare') === '1') // 收起信息栏
+watch(bare, (v) => localStorage.setItem('zzz.bare', v ? '1' : '0'))
 const sheet = ref(false) // 看整张图：序列帧不播放，3D 贴图不显示模型
 const in3d = computed(() => !!a.value?.model && !sheet.value)
 const ModelViewer = defineAsyncComponent({ // 3D 库比较大，用到才加载
@@ -117,15 +118,20 @@ async function goTo(i) {
   }
 }
 const step = (d) => goTo(view.value.i + d)
+let rolled = 0
+function onStripWheel(e) {
+  rolled += e.deltaMode ? e.deltaY * 30 : e.deltaY
+  if (Math.abs(rolled) < 60) return
+  step(Math.sign(rolled))
+  rolled = 0
+}
 
 let byVersion = false // 点的是这个模型的某张贴图
 async function load(v) {
   // 列表里是一张张贴图时先看贴图；是模型卡片时直接看 3D
   const flat = byVersion || !merge.value
   byVersion = false
-  zoom.value = false
-  videoLoading.value = true
-  videoError.value = failed.value = ''
+  failed.value = ''
   anim.value = null
   try {
     const asset = await api.get(`/api/assets/${v}`)
@@ -133,21 +139,10 @@ async function load(v) {
     sheet.value = !!asset.model && flat
     a.value = asset
     note.value = asset.note
-    if (asset.kind === 'image') showImage(asset)
   } catch (e) {
     a.value = null
     failed.value = e.message
   }
-}
-
-// ---- 图片：先显示缩略图，原图加载好再换上；小图最多放大到 2.5 倍
-const imgSrc = ref('')
-const imgStyle = computed(() => (zoom.value ? {} : { maxWidth: `min(100% - var(--side), ${a.value.width * 2.5}px)`, maxHeight: `min(100% - 48px, ${a.value.height * 2.5}px)` }))
-function showImage(asset) {
-  imgSrc.value = thumbUrl(asset)
-  const img = new Image()
-  img.onload = () => { if (a.value?.id === asset.id) imgSrc.value = img.src }
-  img.src = fileUrl(asset.id)
 }
 
 // ---- 同一张图的其他版本
@@ -193,17 +188,6 @@ async function downloadVideo(fmt) {
   } finally {
     making.value = ''
   }
-}
-
-// ---- 视频
-const videoLoading = ref(true)
-const videoError = ref('')
-async function onVideoError() {
-  // <video> 拿不到错误详情，再请求一次读出后端给的原因
-  const now = a.value.id
-  const r = await fetch(fileUrl(now)).catch(() => null)
-  const why = r && !r.ok && (await r.json().catch(() => null))?.detail
-  if (a.value?.id === now) videoError.value = why || '浏览器无法播放这个视频'
 }
 
 // ---- 改动，同时更新列表里的那一项
@@ -253,26 +237,43 @@ watch(id, load, { immediate: true })
 
 // ---- 快捷键
 const root = ref(null)
+// 空格：能播放的就播放或暂停，图片就选中
+function playOrPick() {
+  if (a.value?.kind === 'audio') togglePlay(a.value)
+  else if (player.value) player.value.toggle()
+  else if (card.value.kind === 'image') pick(card.value)
+}
 function onKey(e) {
   if (e.ctrlKey || e.altKey || e.metaKey || document.querySelector('.pal')) return
-  if (e.target.closest?.('input, textarea, video, [contenteditable], [role=slider], .n-slider, .n-base-selection')) return
+  if (e.target.closest?.('input, textarea, [contenteditable], [role=slider], .n-slider, .n-base-selection')) return
   const act = {
-    ArrowLeft: () => step(-1), ArrowRight: () => step(1), Escape: close, ' ': () => pick(card.value), f: toggleFav,
+    ArrowLeft: () => step(-1), ArrowRight: () => step(1), Escape: close, ' ': playOrPick,
+    s: () => pick(card.value), f: toggleFav, e: () => a.value?.id === id.value && exportOne(), i: () => { bare.value = !bare.value },
   }[e.key]
-  if (act) { e.preventDefault(); e.stopPropagation(); act() }
+  if (!act) return
+  e.preventDefault()
+  e.stopPropagation()
+  if (!e.repeat || e.key.startsWith('Arrow')) act() // 按住时只有切换会连续
 }
-const back = document.activeElement // 关掉后把焦点还回去
+const back = document.activeElement
+const first = card.value
+let seen = first
+watch(card, (v) => { if (v) seen = v })
 onMounted(() => { root.value.focus({ preventScroll: true }); addEventListener('keydown', onKey, true) })
-onUnmounted(() => { removeEventListener('keydown', onKey, true); back?.focus?.({ preventScroll: true }) })
+onUnmounted(() => {
+  removeEventListener('keydown', onKey, true)
+  // 列表停在刚看到的那一个
+  const tile = seen !== first && document.querySelector(`.shelves [data-id="${seen.id}"]`)
+  tile?.scrollIntoView?.({ block: 'center' })
+  ;((tile && tile.querySelector('button')) || back)?.focus?.({ preventScroll: true })
+})
 </script>
 
 <style scoped>
 .viewer { --side: 152px; position: fixed; inset: 0; z-index: 60; display: grid; grid: minmax(0, 1fr) auto / minmax(0, 1fr) 360px; outline: none; box-shadow: none; background: var(--hatch); color: #fff; }
-.stage { position: relative; display: grid; place-items: center; overflow: auto; }
-.stage > img { width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
-.stage > img.zoom { width: auto; max-width: none; height: auto; cursor: zoom-out; }
-.stage > div { width: calc(100% - 152px); height: calc(100% - 48px); }
-video { max-width: calc(100% - 152px); max-height: calc(100% - 48px); border-radius: 14px; background: #000; }
+.viewer.bare { grid-template-columns: minmax(0, 1fr); }
+.stage { position: relative; display: grid; place-items: center; overflow: hidden; container-type: size; }
+.stage > div:not(.zoomer) { width: calc(100% - 152px); height: calc(100% - 48px); }
 .why { max-width: 30em; font-size: 17px; font-weight: 700; text-align: center; }
 .why a { color: var(--lime); }
 .wait { position: absolute; bottom: 14px; color: #ccc; }
@@ -284,15 +285,25 @@ video { max-width: calc(100% - 152px); max-height: calc(100% - 48px); border-rad
 .prev { left: 16px; }
 .next { right: 16px; }
 
-aside { position: relative; display: flex; flex-direction: column; gap: 14px; overflow: auto; padding: 22px; border-radius: 34px 0 0 0; background: var(--lime); color: #111; }
+/* 信息栏滚动时，编号和按钮留在上面 */
+.head { position: absolute; right: 0; top: 0; z-index: 1; display: flex; gap: 8px; width: 360px; padding: 18px 18px 0 22px; color: #111; pointer-events: none; }
+.head b { margin-right: auto; font: 56px/.9 var(--num); }
+.head button { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 19px; background: #111; color: #fff; pointer-events: auto; }
+.head button:hover { background: #444; }
+.head button[aria-pressed=true] { color: var(--lime); }
+.bare .head { width: auto; }
+.bare .head b { display: none; }
+.bare .head button { background: #fff; color: #111; }
+.bare .head button:hover { background: var(--lime); }
+aside { display: flex; flex-direction: column; gap: 14px; overflow: auto; padding: 4px 22px 22px; border-top: 76px solid var(--lime); border-radius: 34px 0 0 0; background: var(--lime); color: #111; }
 aside > * { flex: none; }
-.x { position: absolute; right: 18px; top: 18px; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 19px; background: #111; color: #fff; }
-.no { font: 56px/.9 var(--num); }
 h2 { font-size: 22px; line-height: 1.25; overflow-wrap: anywhere; }
 h3, label { font-size: 13px; font-weight: 800; }
 label { display: grid; gap: 4px; }
 .acts { display: flex; flex-wrap: wrap; gap: 7px; }
-.btn[aria-pressed=true] .ico { color: var(--lime); }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); }
+.three .btn { justify-content: center; padding: 0; }
+.btn[aria-pressed=true] { color: var(--lime); }
 .white { background: #fff; color: #111; box-shadow: none; }
 .white:hover { background: #f3f3f3; }
 a.plain { color: inherit; text-decoration: none; }
@@ -315,12 +326,15 @@ dd { font-weight: 700; overflow-wrap: anywhere; }
 .strip button[aria-current] { opacity: 1; box-shadow: 0 0 0 3px var(--lime); }
 @media (max-width: 800px) {
   .viewer { --side: 16px; grid: minmax(0, 1fr) 42vh / minmax(0, 1fr); }
-  .stage > div, video { width: 100%; max-width: 100%; height: 100%; }
+  .viewer.bare { grid-template-rows: minmax(0, 1fr) auto; }
+  .stage > div:not(.zoomer) { width: 100%; height: 100%; }
   .nav { width: 42px; }
   .prev { left: 8px; }
   .next { right: 8px; }
-  aside { padding: 16px; border-radius: 24px 24px 0 0; }
-  .no, .strip { display: none; }
-  h2 { padding-right: 50px; }
+  .head { width: auto; }
+  .head button { background: #fff; color: #111; }
+  .head button[aria-pressed=true] { color: #111; }
+  aside { padding: 16px; border-top: 0; border-radius: 24px 24px 0 0; }
+  .head b, .viewer:not(.bare) .strip { display: none; }
 }
 </style>

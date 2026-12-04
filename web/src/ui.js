@@ -16,6 +16,7 @@ const LINES = {
   x: 'M5 5l14 14M19 5 5 19', check: 'M4 12.5 9.5 18 20 6.5', left: 'M20 12H5M11 5l-7 7 7 7', right: 'M4 12h15M13 5l7 7-7 7',
   down: 'M12 3v12M6 10l6 6 6-6M4 21h16', image: 'M3 5h18v14H3ZM3 16l5-5 5 5 3-3 5 4', audio: 'M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4',
   video: 'M3 5h18v14H3ZM10 9l5 3-5 3Z', filter: 'M3 6h18M6.5 12h11M10 18h4', more: 'M5 12h.01M12 12h.01M19 12h.01',
+  info: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18ZM12 11v6M12 7.2h.01',
 }
 const SOLID = {
   star: 'M12 2.6l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.4l-5.9 3.3 1.3-6.6L2.5 9.5l6.6-.8Z', play: 'M7 4l13 8-13 8Z', pause: 'M6 4h4v16H6ZM14 4h4v16h-4Z',

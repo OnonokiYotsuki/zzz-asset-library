@@ -47,6 +47,7 @@ const grid = ref(null)
 const frame = ref(0)
 const playing = ref(true)
 const fps = ref(24)
+defineExpose({ toggle: () => { playing.value = !playing.value } })
 const editing = ref(false)
 const status = ref('正在识别每一帧…')
 
