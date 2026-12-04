@@ -8,7 +8,8 @@
           <span class="ellipsis" :title="a.name">{{ a.note || a.name }}</span>
         </div>
       </template>
-      <div v-if="a.kind === 'image'" class="preview checker" :class="{ zoom }" @click="zoom = !zoom">
+      <frame-player v-if="a.category === 'seq' && !sheet" :key="a.id" :asset="a" @sheet="sheet = true" />
+      <div v-else-if="a.kind === 'image'" class="preview checker" :class="{ zoom }" @click="zoom = !zoom">
         <img :key="a.id" :src="imgSrc" :alt="a.name" :style="imgStyle" />
       </div>
       <template v-else-if="a.kind === 'video'">
@@ -34,6 +35,8 @@
         </n-button>
         <span class="dim">首次播放需要解码，稍等一下</span>
       </div>
+
+      <n-button v-if="a.category === 'seq' && sheet" size="small" class="replay" @click="sheet = false">▶ 播放动画</n-button>
 
       <div v-if="a.versions.length > 1" class="versions">
         <div class="label">这张图的全部版本（点击切换）</div>
@@ -96,6 +99,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   NButton, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NSelect, NTag, useMessage,
 } from 'naive-ui'
+import FramePlayer from './FramePlayer.vue'
 import { api, formatDuration, formatSize, IMAGE_CATEGORIES, IMAGE_TOPICS, thumbUrl } from '../api'
 
 const props = defineProps({ id: Number, tags: Array, playingId: Number })
@@ -104,6 +108,7 @@ const msg = useMessage()
 const a = ref(null)
 const note = ref('')
 const zoom = ref(false)
+const sheet = ref(false) // 序列帧：看整张图，不播放
 const videoLoading = ref(true)
 const videoError = ref('')
 async function onVideoError() {
@@ -203,6 +208,7 @@ async function reveal() {
 .preview img { max-width: 100%; max-height: 420px; object-fit: contain; }
 .preview.zoom { max-height: none; overflow: auto; cursor: zoom-out; display: block; }
 .preview.zoom img { max-width: none; max-height: none; }
+.replay { margin-top: 8px; }
 .head { display: flex; align-items: center; gap: 4px; max-width: 370px; }
 .video-wrap video { width: 100%; max-height: 420px; background: #000; border-radius: 8px; }
 .center { text-align: center; padding: 6px; }
