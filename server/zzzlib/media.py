@@ -247,13 +247,13 @@ def _safe_part(s: str) -> str:
     return s or "_"
 
 
-def export_name(asset, decrypted: bool = False) -> str:
-    """导出时的相对路径：图片保持容器结构；音频用 语言/包名/备注或ID.wav。"""
+def export_name(asset, ext: str = "") -> str:
+    """导出时的相对路径：图片保持容器结构；音频用 语言/包名/备注或ID.wav。ext 是转换后的扩展名。"""
     folder = "/".join(_safe_part(p) for p in asset["folder"].split("/") if p)
     if asset["kind"] in ("image", "video"):
         name = _safe_part(asset["name"])
-        if asset["kind"] == "video" and decrypted:
-            name = name.rsplit(".", 1)[0] + ".mp4"
+        if ext:
+            name = name.rsplit(".", 1)[0] + ext
         if asset["note"].strip():
             stem, dot, ext = name.rpartition(".")
             name = f"{_safe_part(asset['note'].strip())}_{stem}.{ext}" if dot else name
@@ -265,8 +265,11 @@ def export_name(asset, decrypted: bool = False) -> str:
     return f"{folder}/{name}" if folder else name
 
 
-def resolve_export_file(settings: Settings, db: Database, asset) -> Path:
+def resolve_export_file(settings: Settings, db: Database, asset, seq: str = "png") -> Path:
+    """seq 是序列帧的导出格式：png 原图、mp4 视频。认不出格子的导出原图。"""
     if asset["kind"] == "image":
+        if seq != "png" and asset["category"] == "seq" and (grid := frame_grid(settings, db, asset)):
+            return frames_video(settings, db, asset, frames.default_fps(grid))
         return image_file(settings, asset)
     if asset["kind"] == "video":
         if settings.hoyo_usm_command():
@@ -275,14 +278,18 @@ def resolve_export_file(settings: Settings, db: Database, asset) -> Path:
     return decode_audio(settings, db, asset)
 
 
-def export_to_folder(settings: Settings, db: Database, assets, progress=None) -> dict:
+def _changed_ext(path: Path) -> str:
+    return path.suffix if path.suffix in (".mp4", ".webp") else ""
+
+
+def export_to_folder(settings: Settings, db: Database, assets, progress=None, seq: str = "png") -> dict:
     target = settings.export_path
     target.mkdir(parents=True, exist_ok=True)
     ok, failed = 0, []
     for a in assets:
         try:
-            src = resolve_export_file(settings, db, a)
-            dest = target / export_name(a, src.suffix == ".mp4")
+            src = resolve_export_file(settings, db, a, seq)
+            dest = target / export_name(a, _changed_ext(src))
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dest)
             ok += 1
@@ -293,7 +300,7 @@ def export_to_folder(settings: Settings, db: Database, assets, progress=None) ->
     return {"ok": ok, "failed": failed, "target": str(target)}
 
 
-def export_zip(settings: Settings, db: Database, assets, progress=None) -> tuple[Path, dict]:
+def export_zip(settings: Settings, db: Database, assets, progress=None, seq: str = "png") -> tuple[Path, dict]:
     tmp_dir = settings.library_path / "cache" / "zips"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     for old in tmp_dir.glob("*.zip"):
@@ -308,8 +315,8 @@ def export_zip(settings: Settings, db: Database, assets, progress=None) -> tuple
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED) as z:
         for a in assets:
             try:
-                src = resolve_export_file(settings, db, a)
-                name = export_name(a, src.suffix == ".mp4")
+                src = resolve_export_file(settings, db, a, seq)
+                name = export_name(a, _changed_ext(src))
                 if name in used:
                     stem, dot, ext = name.rpartition(".")
                     name = f"{stem}_{a['id']}.{ext}" if dot else f"{name}_{a['id']}"

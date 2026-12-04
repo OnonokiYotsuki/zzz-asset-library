@@ -101,7 +101,7 @@ import {
   NButton, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NSelect, NTag, useMessage,
 } from 'naive-ui'
 import FramePlayer from './FramePlayer.vue'
-import { api, formatDuration, formatSize, IMAGE_CATEGORIES, IMAGE_TOPICS, thumbUrl } from '../api'
+import { api, formatDuration, formatSize, IMAGE_CATEGORIES, IMAGE_TOPICS, seqFormat, thumbUrl } from '../api'
 
 const props = defineProps({ id: Number, tags: Array, playingId: Number })
 const emit = defineEmits(['update:id', 'changed', 'tags-changed', 'play', 'step'])
@@ -226,7 +226,7 @@ async function setTags(names) {
 }
 async function exportOne() {
   try {
-    const r = await api.post('/api/export/folder', { ids: [a.value.id] })
+    const r = await api.post('/api/export/folder', { ids: [a.value.id], seq: seqFormat.value })
     if (r.failed?.length) msg.error(r.failed[0].error)
     else msg.success('已导出到 ' + r.target)
   } catch (e) {

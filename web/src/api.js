@@ -1,3 +1,5 @@
+import { ref, watch } from 'vue'
+
 async function request(method, url, body) {
   const opts = { method, headers: {} }
   if (body !== undefined) {
@@ -49,11 +51,20 @@ export function formatDuration(sec) {
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
+// 序列帧的导出格式，多选工具栏里选
+export const SEQ_FORMATS = [
+  { value: 'mp4', label: '序列帧导出视频' },
+  { value: 'png', label: '序列帧导出原图' },
+]
+const savedFormat = localStorage.getItem('zzz.seqFormat')
+export const seqFormat = ref(SEQ_FORMATS.some((f) => f.value === savedFormat) ? savedFormat : 'mp4')
+watch(seqFormat, (v) => localStorage.setItem('zzz.seqFormat', v))
+
 export async function downloadZip(ids) {
   const r = await fetch('/api/export/zip', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ids }),
+    body: JSON.stringify({ ids, seq: seqFormat.value }),
   })
   if (!r.ok) {
     let msg = r.status

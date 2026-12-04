@@ -366,7 +366,7 @@ def get_asset(asset_id: int):
             (a["group_id"],),
         )
     ]
-    a["export_name"] = media.export_name(a, a["kind"] == "video" and bool(S().hoyo_usm_command()))
+    a["export_name"] = media.export_name(a, ".mp4" if a["kind"] == "video" and S().hoyo_usm_command() else "")
     a["video_playable"] = bool(S().hoyo_usm_command())
     return a
 
@@ -467,8 +467,7 @@ def asset_frames_video(asset_id: int, fps: int = Query(24, ge=1, le=60)):
     """把序列帧下载成 mp4。"""
     a = _get_frames_asset(asset_id)
     path = media.frames_video(S(), DB(), a, fps)
-    name = Path(media.export_name(a)).stem + ".mp4"
-    return FileResponse(path, filename=name)
+    return FileResponse(path, filename=media.export_name(a, ".mp4").split("/")[-1])
 
 
 @app.get("/api/assets/{asset_id}/file")
@@ -485,7 +484,7 @@ def asset_file(asset_id: int, download: bool = False, raw: bool = False):
             path = media.video_playable(s, DB(), a)
     else:
         path = media.decode_audio(s, DB(), a)
-    name = media.export_name(a, path.suffix == ".mp4").split("/")[-1]
+    name = media.export_name(a, ".mp4" if path.suffix == ".mp4" else "").split("/")[-1]
     return FileResponse(path, filename=name if download else None, content_disposition_type="attachment" if download else "inline")
 
 
@@ -552,12 +551,14 @@ def export_folder(data: dict = Body(...)):
         raise HTTPException(400, "没有选择素材")
     s = S()
     assets = _assets_by_ids(ids)
-    if len(assets) <= 50:
-        return media.export_to_folder(s, DB(), assets)
+    seq = data.get("seq", "png")
+    # 合成视频比复制文件慢得多，几个就放到后台
+    if len(assets) <= (50 if seq == "png" else 10):
+        return media.export_to_folder(s, DB(), assets, seq=seq)
 
     def run(job):
         job.set_phase(f"导出 {len(assets)} 个素材到 {s.export_path}", len(assets))
-        res = media.export_to_folder(s, DB(), assets, progress=lambda: (job.check(), job.step()))
+        res = media.export_to_folder(s, DB(), assets, progress=lambda: (job.check(), job.step()), seq=seq)
         job.stats["export"] = {"ok": res["ok"], "failed": len(res["failed"]), "target": res["target"]}
         job.info(f"导出完成：成功 {res['ok']}，失败 {len(res['failed'])}")
 
@@ -575,7 +576,7 @@ def export_zip(data: dict = Body(...)):
         raise HTTPException(400, "没有选择素材")
     if len(ids) > 5000:
         raise HTTPException(400, "一次最多打包 5000 个，请用“导出到文件夹”")
-    path, res = media.export_zip(S(), DB(), _assets_by_ids(ids))
+    path, res = media.export_zip(S(), DB(), _assets_by_ids(ids), seq=data.get("seq", "png"))
     if res["ok"] == 0:
         raise HTTPException(422, "全部导出失败：" + (res["failed"][0]["error"] if res["failed"] else ""))
     return FileResponse(path, filename="zzz_assets.zip", headers={"X-Export-Failed": str(len(res["failed"]))})

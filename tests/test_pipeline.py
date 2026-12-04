@@ -5,6 +5,7 @@ import struct
 import shutil
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -492,6 +493,12 @@ def test_frames(env, monkeypatch):
     if media.find_ffmpeg(s):
         r = c.get(url + "/video?fps=12")
         assert r.status_code == 200 and r.content[4:8] == b"ftyp" and "HIA_Seq_001.mp4" in r.headers["content-disposition"]
+        # 批量导出：序列帧变成视频，其他图片不变
+        ids = [a["id"], wall["id"]]
+        with zipfile.ZipFile(io.BytesIO(c.post("/api/export/zip", json={"ids": ids, "seq": "mp4"}).content)) as z:
+            assert sorted(Path(n).name for n in z.namelist()) == ["HIA_Seq_001.mp4", "Wall_D.png"]
+    with zipfile.ZipFile(io.BytesIO(c.post("/api/export/zip", json={"ids": [a["id"]]}).content)) as z:
+        assert Path(z.namelist()[0]).name == "HIA_Seq_001.png"
     monkeypatch.setattr(media, "find_ffmpeg", lambda s: None)
     assert "ffmpeg" in c.get(url + "/video?fps=15").json()["detail"]
 

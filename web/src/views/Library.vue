@@ -115,6 +115,9 @@
         <n-button size="small" @click="tagDialog = true">打标签</n-button>
         <n-button size="small" @click="batchFav(true)">★ 收藏</n-button>
         <n-button size="small" @click="batchFav(false)">取消收藏</n-button>
+        <n-select
+          v-if="hasSeq" v-model:value="seqFormat" size="small" style="width: 150px" :options="SEQ_FORMATS"
+        />
         <n-button size="small" type="primary" @click="exportFolder([...selected])">导出到文件夹</n-button>
         <n-button size="small" @click="exportZip([...selected])" :loading="zipping">打包下载</n-button>
       </div>
@@ -235,7 +238,7 @@
 import { computed, inject, nextTick, onActivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { NButton, NCheckbox, NInput, NModal, NSelect, NSpace, NSpin, NTag, useMessage } from 'naive-ui'
-import { api, downloadZip, formatDuration, formatSize, IMAGE_CATEGORIES, IMAGE_TOPICS, cardUrl } from '../api'
+import { api, downloadZip, formatDuration, formatSize, IMAGE_CATEGORIES, IMAGE_TOPICS, SEQ_FORMATS, cardUrl, seqFormat } from '../api'
 import FolderTree from '../components/FolderTree.vue'
 import AssetDetail from '../components/AssetDetail.vue'
 import TagManager from '../components/TagManager.vue'
@@ -309,6 +312,10 @@ const topicTree = computed(() => {
   return [...tops.values()]
 })
 const newVersions = computed(() => (stats.value.versions || []).filter((v) => v.version !== stats.value.baseline))
+// 全选时有些还没加载出来，按当前种类判断
+const hasSeq = computed(() => kind.value === 'image' && (activeCategory.value === 'seq'
+  || items.value.some((a) => a.category === 'seq' && selected.value.has(a.id))
+  || (!activeCategory.value && selected.value.size > items.value.length)))
 const tagOptions = computed(() => tags.value.map((t) => ({ label: t.name, value: t.name })))
 
 function filters() {
@@ -458,7 +465,7 @@ async function refreshTagsOfVisible() {
 }
 async function exportFolder(ids) {
   try {
-    const r = await api.post('/api/export/folder', { ids })
+    const r = await api.post('/api/export/folder', { ids, seq: seqFormat.value })
     if (r.job) msg.info('导出任务已开始，可以在顶部看到进度')
     else if (r.failed.length) msg.warning(`导出 ${r.ok} 个，失败 ${r.failed.length} 个：${r.failed[0].error}`)
     else msg.success(`已导出 ${r.ok} 个到 ${r.target}`)
