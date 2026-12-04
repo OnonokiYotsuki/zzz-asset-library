@@ -125,6 +125,7 @@ def test_full_flow(env):
     db = get_db(s.library_path)
     vid = db.one("SELECT * FROM assets WHERE kind='video'")
     assert (vid["name"], vid["folder"], vid["width"], vid["height"], vid["duration"]) == ("Gacha_Test.usm", "HD/Gacha", 512, 384, 5.0)
+    assert (vid["category"], vid["topic"]) == ("抽卡", "角色")
     imgs = db.query("SELECT * FROM assets WHERE kind='image' ORDER BY uid")
     assert sorted(r["name"] for r in imgs) == ["a.png", "b.png", "c.png", "noname.png"]
     assert [r for r in imgs if r["name"] == "noname.png"][0]["folder"] == "_无容器/Texture2D/2"
@@ -446,6 +447,27 @@ def test_topic_rules():
         ("other", "whatever.png"): "其他",
     }
     assert {k: topic_of(k[1], k[0]) for k in cases} == cases
+
+
+def test_video_rules():
+    from zzzlib import videos
+
+    for path, want in {
+        "HD/Procedure/C052_EP040": ("剧情", "过场动画/C05"),
+        "HD/Procedure/C777_EP050": ("剧情", "过场动画/C777"),
+        "HD/MainStory/PageVideo/Chapter02/Chapter02M1": ("剧情", "章节动画/Chapter02"),
+        "HD/Battle/TutorialAvatarVideo1191_2": ("教学", "角色/艾莲"),
+        "HD/StrategyGuide/Role46_01": ("教学", "角色/爱丽丝"),
+        "HD/Battle/TutorialAvatarVideo9991_1": ("教学", "角色/9991"),
+        "HD/Activity/Tutorial_BangbooDefence_2": ("教学", "玩法"),
+        "HD/Activity/GachaPopup/GachaPopup_SunBringer_Loop": ("活动", "其他"),
+        "HD/Weapon/Weapon_S_1041": ("音擎", "S 级"),
+        "HD/Yorozuya/Metro/MetroNightFog": ("场景", "委托地点/Metro"),
+        "HD/New/Something": ("其他", "其他"),
+    }.items():
+        folder, _, name = path.rpartition("/")
+        assert videos.classify(folder, name + ".usm") == want, path
+    assert videos.rank("剧情", "其他") < videos.rank("教学", "角色/安比") < videos.rank("教学", "角色/艾莲") < videos.rank("教学", "战斗")
 
 
 def test_roles():

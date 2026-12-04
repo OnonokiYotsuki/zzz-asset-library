@@ -28,9 +28,9 @@
         </div>
       </div>
 
-      <div class="section" v-if="kind === 'image'">
+      <div class="section" v-if="categoryList.length">
         <div class="title">种类</div>
-        <template v-for="c in IMAGE_CATEGORIES" :key="c.value">
+        <template v-for="c in categoryList" :key="c.value">
           <div
             class="item" :title="c.hint" :class="{ on: category === c.value && !activeTopic }"
             @click="setCategory(c.value)"
@@ -47,7 +47,7 @@
               </div>
               <div v-if="t.children.length && activeTopic.split('/')[0] === t.value" class="chips">
                 <button
-                  v-for="s in t.children" :key="s.value" :class="{ on: activeTopic === s.value }" :title="`${s.n} 张`"
+                  v-for="s in t.children" :key="s.value" :class="{ on: activeTopic === s.value }" :title="`${s.n} 个`"
                   @click="setTopic(activeTopic === s.value ? t.value : s.value)"
                 >{{ s.label }}</button>
               </div>
@@ -88,7 +88,7 @@
 
       <div class="section tree">
         <div class="title">目录</div>
-        <FolderTree :kind="kind" :category="activeCategory" :topic="activeTopic" :role="activeRole" :reload-key="reloadKey" v-model="folder" />
+        <FolderTree :kind="kind" :category="category" :topic="activeTopic" :role="activeRole" :reload-key="reloadKey" v-model="folder" />
       </div>
     </aside>
 
@@ -256,10 +256,14 @@ const msg = useMessage()
 const PAGE = 120
 
 const kind = ref(localStorage.getItem('zzz.kind') || 'image')
-const category = ref(localStorage.getItem('zzz.category') ?? 'ui')
-const activeCategory = computed(() => (kind.value === 'image' ? category.value : ''))
+// 图片和视频各记各的种类
+const categories = ref({ image: localStorage.getItem('zzz.category') ?? 'ui', audio: '', video: '' })
+const category = computed({
+  get: () => categories.value[kind.value],
+  set: (v) => { categories.value[kind.value] = v },
+})
 const topic = ref('') // 当前种类的小类，如 story 或 story/C02a
-const activeTopic = computed(() => (activeCategory.value ? topic.value : ''))
+const activeTopic = computed(() => (category.value ? topic.value : ''))
 const roles = ref([])
 const role = ref('') // 只看某个角色的图
 const pickRole = ref(false)
@@ -305,10 +309,13 @@ const zipping = ref(false)
 const scroller = ref(null)
 const sentinel = ref(null)
 
-const isAll = computed(() => !activeCategory.value && !activeRole.value && !fav.value && !tag.value && !newIn.value && !updatedIn.value)
+const isAll = computed(() => !category.value && !activeRole.value && !fav.value && !tag.value && !newIn.value && !updatedIn.value)
+// 视频的种类由后端直接给出中文名
+const categoryList = computed(() => (kind.value === 'image' ? IMAGE_CATEGORIES
+  : Object.keys(stats.value.categories || {}).map((c) => ({ value: c, label: c }))))
 const topicTree = computed(() => {
   const tops = new Map()
-  for (const [value, n] of Object.entries(stats.value.topics?.[activeCategory.value] || {})) {
+  for (const [value, n] of Object.entries(stats.value.topics?.[category.value] || {})) {
     const [top, sub] = value.split('/')
     if (!tops.has(top)) {
       tops.set(top, { value: top, label: top, ...IMAGE_TOPICS.find((t) => t.value === top), children: [], n: 0 })
@@ -327,16 +334,16 @@ const topicTree = computed(() => {
 })
 const newVersions = computed(() => (stats.value.versions || []).filter((v) => v.version !== stats.value.baseline))
 // 全选时有些还没加载出来，按当前种类判断
-const hasSeq = computed(() => kind.value === 'image' && (activeCategory.value === 'seq'
+const hasSeq = computed(() => kind.value === 'image' && (category.value === 'seq'
   || items.value.some((a) => a.category === 'seq' && selected.value.has(a.id))
-  || (!activeCategory.value && selected.value.size > items.value.length)))
+  || (!category.value && selected.value.size > items.value.length)))
 const tagOptions = computed(() => tags.value.map((t) => ({ label: t.name, value: t.name })))
 
 function filters() {
   return {
     kind: kind.value, q: q.value, folder: folder.value, tag: tag.value, fav: fav.value,
     new_in: newIn.value, updated_in: updatedIn.value, removed: showRemoved.value,
-    category: activeCategory.value, topic: activeTopic.value, role: activeRole.value, merge: kind.value === 'image' && merge.value,
+    category: category.value, topic: activeTopic.value, role: activeRole.value, merge: kind.value === 'image' && merge.value,
   }
 }
 
@@ -349,6 +356,8 @@ function setKind(k) {
   kind.value = k
   items.value = []
   localStorage.setItem('zzz.kind', k)
+  stats.value = { ...stats.value, categories: {}, topics: {} }
+  topic.value = ''
   folder.value = ''
   selected.value = new Set()
 }
@@ -425,7 +434,7 @@ let qTimer
 watch(qInput, (v) => { clearTimeout(qTimer); qTimer = setTimeout(() => (q.value = v.trim()), 300) })
 watch([kind, category, activeTopic, activeRole, merge, q, folder, tag, fav, newIn, updatedIn, showRemoved, sort], reload)
 watch(merge, (v) => { localStorage.setItem('zzz.merge', v ? '1' : '0'); loadStats() })
-watch(category, (v) => localStorage.setItem('zzz.category', v))
+watch(() => categories.value.image, (v) => localStorage.setItem('zzz.category', v))
 watch(kind, () => { loadStats(); loadTags() })
 watch(activeRole, loadStats)
 

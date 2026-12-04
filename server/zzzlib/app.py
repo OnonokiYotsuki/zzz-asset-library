@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, frames, gamefs, media, tools, unpack
+from . import __version__, frames, gamefs, media, tools, unpack, videos
 from . import settings as settings_mod
 from .category import CATEGORIES, TOPIC_ORDER
 from .db import get_db
@@ -354,16 +354,24 @@ def stats(kind: str = "image", merge: bool = False, role: str = ""):
     topics: dict = {}
     for r in db.query(
         f"SELECT category, topic, {'SUM(COALESCE(group_id=id, 1))' if merge else 'COUNT(*)'} n"
-        f" FROM assets WHERE kind='image' AND removed=0{' AND role=?' if role else ''} GROUP BY category, topic",
-        (role,) if role else (),
+        f" FROM assets WHERE kind=? AND removed=0 AND category IS NOT NULL{' AND role=?' if role else ''}"
+        " GROUP BY category, topic",
+        (kind, role) if role else (kind,),
     ):
         categories[r["category"]] = categories.get(r["category"], 0) + r["n"]
         if r["topic"]:
             topics.setdefault(r["category"], {})[r["topic"]] = r["n"]
+
+    def rank(cat: str, topic: str):
+        return videos.rank(cat, topic) if kind == "video" else _topic_rank(topic)
+
+    topics = {cat: dict(sorted(t.items(), key=lambda x: rank(cat, x[0]))) for cat, t in topics.items()}
+    if kind == "video":  # 视频的种类直接按这个顺序显示
+        categories = dict(sorted(categories.items(), key=lambda x: rank(x[0], next(iter(topics[x[0]])))))
     return {
         "counts": counts,
         "categories": categories,
-        "topics": {cat: dict(sorted(t.items(), key=lambda x: _topic_rank(x[0]))) for cat, t in topics.items()},
+        "topics": topics,
         "favorites": favs,
         "baseline": baseline["value"] if baseline else None,
         "versions": versions,

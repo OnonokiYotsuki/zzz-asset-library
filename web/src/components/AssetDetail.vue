@@ -82,7 +82,7 @@
       <n-descriptions :column="1" label-placement="left" size="small" bordered class="desc">
         <n-descriptions-item label="名称"><span class="mono">{{ a.name }}</span></n-descriptions-item>
         <n-descriptions-item label="目录"><span class="mono brk">{{ a.folder || '（根目录）' }}</span></n-descriptions-item>
-        <n-descriptions-item v-if="a.kind === 'image'" label="种类">{{ categoryLabel }}</n-descriptions-item>
+        <n-descriptions-item v-if="a.category" label="种类">{{ categoryLabel }}</n-descriptions-item>
         <n-descriptions-item v-if="a.kind !== 'audio'" label="尺寸">{{ a.width }} × {{ a.height }}</n-descriptions-item>
         <n-descriptions-item v-if="a.kind === 'video'" label="时长">{{ formatDuration(a.duration) }}</n-descriptions-item>
         <n-descriptions-item v-if="a.kind === 'audio'" label="Wwise ID"><span class="mono">{{ a.name }}</span></n-descriptions-item>
@@ -151,7 +151,8 @@ async function onVideoError() {
 const categoryLabel = computed(() => {
   const [topic, sub] = (a.value?.topic || '').split('/')
   const label = (list, v) => list.find((c) => c.value === v)?.label
-  return [label(IMAGE_CATEGORIES, a.value?.category), label(IMAGE_TOPICS, topic) || topic, sub].filter(Boolean).join(' / ') || '-'
+  const cat = label(IMAGE_CATEGORIES, a.value?.category) || a.value?.category
+  return [...new Set([cat, label(IMAGE_TOPICS, topic) || topic, sub])].filter(Boolean).join(' / ')
 })
 // 完全一样的版本只列一个，所以按内容而不是 id 判断
 const isCurrent = (v) => ['name', 'width', 'height', 'size'].every((k) => v[k] === a.value[k])

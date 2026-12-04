@@ -14,7 +14,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 
-from . import akpk, category, gamefs, usm
+from . import akpk, category, gamefs, usm, videos
 from .db import Database, get_db
 from .jobs import Job
 from .settings import Settings
@@ -497,6 +497,7 @@ def run_video(job: Job, settings: Settings, db: Database, data_dir: Path, versio
             )
         job.step(src["key"])
     stats["removed"] += mark_orphans_removed(db, "video")
+    videos.update(db)
 
 
 # ---------------------------------------------------------------- 入口

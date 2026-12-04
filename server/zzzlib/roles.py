@@ -102,3 +102,9 @@ def role_of(stem: str) -> str | None:
         return m[1] if m[1] in _ids else None
     m = _code.search(stem)
     return ROLES[int(m.lastgroup[1:])].id if m else None
+
+
+def role_name(number: int) -> str:
+    """角色编号或图标编号对应的名字，认不出就返回编号。"""
+    role_id = str(number) if str(number) in _ids else _by_icon.get(number)
+    return next((r.name for r in ROLES if r.id == role_id), str(number))
