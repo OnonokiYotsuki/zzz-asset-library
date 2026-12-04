@@ -51,6 +51,18 @@
         </section>
       </template>
 
+      <section v-if="usage.length" id="usage" class="card">
+        <h2>占用空间</h2>
+        <div class="usage">
+          <div v-for="u in usage" :key="u.name">
+            <b>{{ u.name }}</b>
+            <strong>{{ formatSize(u.size) }}</strong>
+            <small>{{ u.note }}</small>
+            <dl><template v-for="c in u.list" :key="c.category"><dt>{{ c.name }}</dt><dd>{{ formatSize(c.size) }}</dd></template></dl>
+          </div>
+        </div>
+      </section>
+
       <section v-if="cache" id="cache" class="card">
         <h2>缓存 <strong>{{ formatSize(cacheSize) }}</strong>
           <button class="btn" :disabled="!cacheSize || jobRunning || !!clearing" @click="clearCache(cache.map((c) => c.key), 'all')">{{ clearing === 'all' ? '清理中' : '全部清理' }}</button>
@@ -72,7 +84,7 @@
 import { computed, inject, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { NInput, NInputNumber, NSelect } from 'naive-ui'
-import { api, formatSize } from '../api'
+import { api, formatSize, IMAGE_CATEGORIES } from '../api'
 import { msg } from '../store'
 import { Ico } from '../ui'
 import SidePage from '../components/SidePage.vue'
@@ -91,7 +103,7 @@ const TOOLS = [
 ]
 const SECTIONS = [
   { id: 'dirs', name: '文件夹', keys: DIRS.map((d) => d.check) }, { id: 'tools', name: '工具', keys: TOOLS.filter((t) => t.field).map((t) => t.id) },
-  { id: 'unpack', name: '解包选项', keys: [] }, { id: 'cache', name: '缓存', keys: [] },
+  { id: 'unpack', name: '解包选项', keys: [] }, { id: 'usage', name: '占用空间', keys: [] }, { id: 'cache', name: '缓存', keys: [] },
 ]
 const TYPES = ['Texture2D', 'Sprite'].map((v) => ({ label: v, value: v }))
 
@@ -138,6 +150,17 @@ const install = (tools) => work(async () => {
 })
 const openExport = () => work(() => api.post('/api/open-folder', { which: 'export' }))
 
+// ---- 占用空间
+const usage = ref([])
+async function loadUsage() {
+  const rows = await api.get('/api/usage').catch(() => [])
+  const names = Object.fromEntries(IMAGE_CATEGORIES.map((c) => [c.value, c.label]))
+  usage.value = [['image', '图片', '存在素材库里'], ['audio', '音频', '在游戏文件里，不另占硬盘'], ['video', '视频', '在游戏文件里，不另占硬盘']].map(([kind, name, note]) => {
+    const list = rows.filter((r) => r.kind === kind).map((r) => ({ ...r, name: names[r.category] || r.category || '未分类' }))
+    return { name, note, list, size: list.reduce((n, c) => n + c.size, 0) }
+  }).filter((u) => u.size)
+}
+
 // ---- 缓存
 const cache = ref(null)
 const clearing = ref('')
@@ -157,7 +180,7 @@ watch(() => toolJob.value?.status, async (s, old) => {
   if (old === 'running' && s !== 'running') { await load(); loadCheck() }
 })
 onBeforeRouteLeave(() => !dirty.value || confirm('有改动还没保存，要离开吗？'))
-onMounted(() => { load(); loadCheck(); loadCache() })
+onMounted(() => { load(); loadCheck(); loadUsage(); loadCache() })
 </script>
 
 <style scoped>
@@ -188,6 +211,11 @@ small { display: block; font-size: 13px; color: var(--text-dim); }
 .job.done b { color: var(--lime); }
 .job.error { background: #c62828; }
 
+.usage { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; align-items: start; }
+.usage > div { padding: 16px 18px; border-radius: 18px; background: #e9e9e9; }
+.usage strong { display: block; margin: 6px 0; font: 40px/1 var(--num); }
+dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 14px; margin-top: 12px; padding-top: 12px; border-top: 1px solid #ccc; }
+dd { font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; }
 .caches { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .caches div { display: grid; justify-items: start; gap: 8px; padding: 15px 16px; border-radius: 18px; background: #e9e9e9; }
 .caches strong { font: 28px/1 var(--num); }

@@ -190,6 +190,7 @@ def test_api(env, monkeypatch):
     assert j["status"] == "done", j["log"]
     r = c.get("/api/assets", params={"kind": "image", "folder": "Assets/UI"}).json()
     assert r["total"] == 2
+    assert {u["kind"] for u in c.get("/api/usage").json()} >= {"image"} and all(u["size"] > 0 for u in c.get("/api/usage").json())
     r2 = c.get("/api/assets", params={"kind": "image", "q": "y.png"}).json()
     assert r2["total"] == 1
     yid = r2["items"][0]["id"]

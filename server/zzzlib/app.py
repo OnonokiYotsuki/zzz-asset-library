@@ -101,6 +101,13 @@ def install_tools(data: dict = Body(...)):
     return job.to_dict()
 
 
+@app.get("/api/usage")
+def get_usage():
+    """各类内容占多大。图片存在素材库里，音频和视频在游戏文件里。"""
+    rows = DB().query("SELECT kind, category, COUNT(*) files, SUM(size) size FROM assets GROUP BY kind, category ORDER BY size DESC")
+    return [dict(r) for r in rows]
+
+
 @app.get("/api/cache")
 def get_cache():
     return media.cache_usage(S())
