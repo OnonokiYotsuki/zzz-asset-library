@@ -5,7 +5,7 @@
   2. 其余的看文件名
 
 每个种类再按文件名分成小类（topic）。
-普通图片和序列帧里，同一张图的不同版本归到一组（group_id），其他种类只合并完全一样的图。
+普通图片和序列帧里，同一张图的不同版本归到一组（group_id），3D 贴图里，同一个模型的贴图归到一组，其他种类只合并完全一样的图。
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
 ALL = frozenset(CATEGORIES)
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
-RULES_VERSION = "11"
+RULES_VERSION = "12"
 
 # 按顺序匹配，先命中先算。这些正则也会传给 AnimeStudio（.NET），只用两边通用的写法
 NAME_RULES = [
@@ -156,10 +156,11 @@ TOPIC_RULES = {cat: [(topic, re.compile(rx)) for topic, rx in rules] for cat, ru
         ("无名", r"^Texture2D|^[0-9_]"),
     ],
 }.items()}
+MODEL_TOPIC = "角色模型"  # 能看 3D 的贴图，见 models.py
 # 界面上按规则的顺序排，常看的提前，看不出内容的放后面
 _last = ("场景远景", "动画数据")
 _topics = [t for rules in TOPIC_RULES.values() for t, _ in rules if t not in _last]
-TOPIC_ORDER = {topic: i for i, topic in enumerate(dict.fromkeys(["角色", *_topics, *_last]))}
+TOPIC_ORDER = {topic: i for i, topic in enumerate(dict.fromkeys([MODEL_TOPIC, "角色", *_topics, *_last]))}
 SHARED_TOPICS = {"role", "collect", "weapon"}  # 这些名字很独特，不同来源文件里同名的也是同一张图
 _size_word = re.compile(r"_?([Bb]ig|[Ss]mall)(?=\d*(_\d+)?$|_[SABC]$)")
 _mindscape = re.compile(r"^(Mindscape_\d{4})_(?:\w+_)?\d$")  # 同一角色的三张意象影画，有的还带背景图
@@ -258,6 +259,8 @@ def _similar_shape(a, b) -> bool:
 
 def regroup(db) -> None:
     """重算所有图片的小类、角色、名字和分组。解包后、规则变化后调用。"""
+    from . import models  # 它也要用这里的函数，放在开头会互相等
+
     rows = db.query(
         "SELECT id, name, folder, source_id, width, height, size, category, topic, role, title, group_id FROM assets"
         " WHERE kind='image' AND removed=0"
@@ -268,13 +271,15 @@ def regroup(db) -> None:
         find_copies(rows),
         find_groups(r for r in rows if r["category"] == "ui"),
         find_seq_groups(r for r in rows if r["category"] == "seq"),
+        in_models := models.find_groups((r for r in rows if r["category"] == "model"), db.path.parent),
     ):
         cover.update((i, k) for k, ids in groups.items() for i in ids)
     changes = []
     for r in rows:
         group = cover.get(r["id"])
         name = names[group or r["id"]]
-        new = (topic_of(name, r["category"]), role_of(stem(name)), item_name(stem(name)), group)
+        topic = MODEL_TOPIC if group in in_models else topic_of(name, r["category"])
+        new = (topic, role_of(stem(name)), item_name(stem(name)), group)
         if new != (r["topic"], r["role"], r["title"], r["group_id"]):
             changes.append((*new, r["id"]))
     with db.write() as c:

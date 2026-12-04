@@ -121,6 +121,7 @@ class Database:
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_kind_version ON assets(kind, first_version)")
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_favorite ON assets(kind, removed) WHERE favorite=1")
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_role ON assets(role) WHERE role IS NOT NULL")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_assets_image_name ON assets(name) WHERE kind='image'")
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_group ON assets(group_id) WHERE group_id IS NOT NULL")
         category.rebuild(self)
         videos.update(self)

@@ -297,6 +297,7 @@ def list_assets(
         f"SELECT {ASSET_FIELDS} FROM assets WHERE {where} ORDER BY {_order(kind, sort, topic, role)} LIMIT ? OFFSET ?",
         (*params, limit, offset),
     )
+    s = S()
     items = [_asset_dict(r) for r in rows]
     tags = _tags_for(db, [i["id"] for i in items])
     groups = [i["group_id"] for i in items if i["group_id"]] if merge else []
@@ -310,6 +311,10 @@ def list_assets(
     for i in items:
         i["tags"] = tags[i["id"]]
         i["sizes"] = sizes.get(i["group_id"], 1)  # 有几种大小
+        model = models.owner(s.library_path, i) if merge else None
+        if model:
+            thumb = models.thumb_file(s, model)
+            i["model"] = {"name": model, "thumb": int(thumb.stat().st_mtime) if thumb.is_file() else 0}
     return {"total": total, "items": items}
 
 
@@ -429,13 +434,13 @@ def get_asset(asset_id: int):
         for r in db.query(
             "SELECT MIN(id) id, name, folder, width, height, size FROM assets WHERE group_id=? AND removed=0"
             " GROUP BY name, width, height, size"
-            " ORDER BY CASE topic WHEN 'role/意象影画' THEN name END DESC, width*height DESC, id",
+            " ORDER BY CASE WHEN category='model' THEN name END, CASE topic WHEN 'role/意象影画' THEN name END DESC, width*height DESC, id",
             (a["group_id"],),
         )
     ]
     a["export_name"] = media.export_name(a, ".mp4" if a["kind"] == "video" and S().hoyo_usm_command() else "")
     a["video_playable"] = bool(S().hoyo_usm_command())
-    a["has_model"] = bool(models.find(S(), a))
+    a["model"] = models.owner(S().library_path, a)
     return a
 
 
@@ -562,6 +567,20 @@ def asset_models(asset_id: int):
     return models.describe(S(), DB(), _get_asset(asset_id))
 
 
+@app.get("/api/models/{model}/thumb")
+def model_thumb(model: str):
+    path = models.thumb_file(S(), model)
+    if not path.is_file():
+        raise HTTPException(404, "还没有封面")
+    return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
+@app.put("/api/models/{model}/thumb")
+def put_model_thumb(model: str, data: bytes = Body(..., media_type="image/png", max_length=5_000_000)):
+    models.save_thumb(S(), model, data)
+    return {"ok": True}
+
+
 @app.get("/api/models/{model}/{part}")
 def model_part(model: str, part: str):
     return FileResponse(models.mesh_file(S(), model, part), media_type="text/plain")
@@ -630,13 +649,25 @@ def _seq_format(data: dict) -> str:
     return seq
 
 
+def _with_textures(ids: list[int]) -> list[int]:
+    """列表里一张模型卡片代表它的全部贴图，一起导出（完全一样的只留一张）。"""
+    db, s = DB(), S()
+    out: dict = {}
+    for a in _assets_by_ids(ids):
+        out[a["id"]] = None
+        if a["group_id"] and models.owner(s.library_path, a):
+            rows = db.query("SELECT MIN(id) id FROM assets WHERE group_id=? AND removed=0 GROUP BY name, width, height, size", (a["group_id"],))
+            out.update((r["id"], None) for r in rows)
+    return list(out)
+
+
 @app.post("/api/export/folder")
 def export_folder(data: dict = Body(...)):
     ids = [int(i) for i in data.get("ids", [])]
     if not ids:
         raise HTTPException(400, "没有选择素材")
     s = S()
-    assets = _assets_by_ids(ids)
+    assets = _assets_by_ids(_with_textures(ids) if data.get("merge") else ids)
     seq = _seq_format(data)
     # 合成视频比复制文件慢得多，几个就放到后台
     if len(assets) <= (50 if seq == "png" else 10):
@@ -660,6 +691,8 @@ def export_zip(data: dict = Body(...)):
     ids = [int(i) for i in data.get("ids", [])]
     if not ids:
         raise HTTPException(400, "没有选择素材")
+    if data.get("merge"):
+        ids = _with_textures(ids)
     if len(ids) > 5000:
         raise HTTPException(400, "一次最多打包 5000 个，请用“导出到文件夹”")
     path, res = media.export_zip(S(), DB(), _assets_by_ids(ids), seq=_seq_format(data))

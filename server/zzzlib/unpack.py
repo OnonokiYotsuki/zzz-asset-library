@@ -540,6 +540,7 @@ def run_unpack(job: Job, settings: Settings, kinds: list[str], retry_errors: boo
             run_images(job, settings, db, data_dir, version, retry_errors)
         if "model" in kinds:
             models.run(job, settings, data_dir)
+            category.regroup(db)  # 模型的贴图可能有变化
         status = "cancelled" if job.cancel_event.is_set() else "done"
     except Exception:
         status = "cancelled" if job.cancel_event.is_set() else "error"

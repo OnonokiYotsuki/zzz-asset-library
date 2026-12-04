@@ -1,34 +1,32 @@
 <template>
-  <n-modal :show="show" preset="card" title="看 3D" style="width: min(1100px, 96vw)" @update:show="(v) => emit('update:show', v)">
-    <div class="wrap">
-      <div ref="stage" class="stage">
-        <div v-if="status" class="status">{{ status }}</div>
-      </div>
-      <div class="side">
-        <n-select
-          v-if="models.length > 1" v-model:value="current" size="small" filterable
-          :options="models.map((m, i) => ({ label: m.name, value: i }))"
-        />
-        <div v-else class="name">{{ models[0]?.name }}</div>
-        <n-checkbox v-for="p in parts" :key="p.name" :checked="p.on" :title="p.name" @update:checked="(v) => toggle(p, v)">
-          <span :class="{ bad: p.state === 'error' }">{{ partLabel(p.name) }}{{ note(p) }}</span>
-        </n-checkbox>
-        <p class="dim">左键拖动旋转，滚轮缩放，右键拖动平移</p>
-      </div>
+  <div class="wrap" :class="{ compact }">
+    <div ref="stage" class="stage">
+      <div v-if="status" class="status">{{ status }}</div>
+      <n-button v-if="compact" class="big" size="tiny" secondary @click="emit('big')">放大</n-button>
     </div>
-  </n-modal>
+    <div class="side">
+      <n-select
+        v-if="models.length > 1" v-model:value="current" size="small" filterable
+        :options="models.map((m, i) => ({ label: m.name, value: i }))"
+      />
+      <div v-else class="name">{{ models[0]?.name }}</div>
+      <n-checkbox v-for="p in parts" :key="p.name" :checked="p.on" :title="p.name" @update:checked="(v) => toggle(p, v)">
+        <span :class="{ bad: p.state === 'error' }">{{ partLabel(p.name) }}{{ note(p) }}</span>
+      </n-checkbox>
+      <p class="dim">左键拖动旋转，滚轮缩放，右键拖动平移</p>
+    </div>
+  </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import { NCheckbox, NModal, NSelect } from 'naive-ui'
-import * as THREE from 'three'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { NButton, NCheckbox, NSelect } from 'naive-ui'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import { api } from '../api'
+import { createStage } from '../model3d'
 
-const props = defineProps({ show: Boolean, assetId: Number })
-const emit = defineEmits(['update:show'])
+const props = defineProps({ assetId: Number, compact: Boolean })
+const emit = defineEmits(['big'])
 const stage = ref(null)
 const models = ref([])
 const current = ref(0)
@@ -51,112 +49,50 @@ function partLabel(name) {
   return i < 0 ? name : words.slice(i).map((w) => WORDS[w.toLowerCase()] || w).join(' ')
 }
 
-let view = null // { renderer, scene, camera, controls, root, observer }
+let view = null // createStage 的结果，加上 controls 和 observer
 let moved = false // 手动转过视角后，不再自动对准
-const textures = new Map() // 贴图素材 id → 加载中的贴图
 let run = 0 // 换模型或关窗口后，丢掉还没加载完的旧结果
 
 function open() {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+  view = createStage()
+  const { renderer, camera, draw } = view
   renderer.setPixelRatio(window.devicePixelRatio)
-  const scene = new THREE.Scene()
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xb0b0c0, 2.6))
-  const sun = new THREE.DirectionalLight(0xffffff, 0.8)
-  sun.position.set(1, 2, 3)
-  scene.add(sun)
-  const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000)
-  const controls = new OrbitControls(camera, renderer.domElement)
-  const root = new THREE.Group()
-  root.rotation.x = -Math.PI / 2 // 游戏模型是 Z 轴朝上
-  scene.add(root)
-  const draw = () => renderer.render(scene, camera)
-  controls.addEventListener('change', draw)
-  const resize = () => {
+  view.controls = new OrbitControls(camera, renderer.domElement)
+  view.controls.addEventListener('change', draw)
+  view.controls.addEventListener('start', () => { moved = true })
+  view.observer = new ResizeObserver(() => {
     const { clientWidth: w, clientHeight: h } = stage.value || {}
     if (!w || !h) return
     renderer.setSize(w, h)
     camera.aspect = w / h
     camera.updateProjectionMatrix()
-    draw()
-  }
-  controls.addEventListener('start', () => { moved = true })
-  const observer = new ResizeObserver(resize)
-  observer.observe(stage.value)
-  stage.value.append(renderer.domElement)
-  view = { renderer, camera, controls, root, observer, draw }
-  resize()
-}
-
-function clear() {
-  view.root.traverse((o) => {
-    o.geometry?.dispose()
-    o.material?.dispose()
+    if (moved) draw()
+    else fit()
   })
-  for (const t of textures.values()) t.then((map) => map.dispose(), () => {})
-  textures.clear()
-  view.root.clear()
-}
-
-function close() {
-  run++
-  if (!view) return
-  clear()
-  view.observer.disconnect()
-  view.controls.dispose()
-  view.renderer.dispose()
-  view.renderer.domElement.remove()
-  view = null
+  view.observer.observe(stage.value)
+  stage.value.append(renderer.domElement)
 }
 
 function fit() {
-  const box = new THREE.Box3()
-  for (const o of view.root.children) if (o.visible) box.expandByObject(o)
-  if (box.isEmpty()) return
-  const center = box.getCenter(new THREE.Vector3())
-  const { x, y, z } = box.getSize(new THREE.Vector3())
-  const distance = (Math.max(y, Math.max(x, z) / view.camera.aspect) / 2 / Math.tan((view.camera.fov * Math.PI) / 360)) * 1.15 + z / 2
-  view.controls.target.copy(center)
-  view.camera.position.set(center.x, center.y, center.z + distance)
-  view.camera.near = distance / 100
-  view.camera.far = distance * 100
-  view.camera.updateProjectionMatrix()
-  view.controls.update()
-}
-
-function loadTexture(asset) {
-  if (!textures.has(asset)) {
-    textures.set(asset, new THREE.TextureLoader().loadAsync(`/api/assets/${asset}/file`).then((map) => {
-      map.colorSpace = THREE.SRGBColorSpace
-      map.wrapS = map.wrapT = THREE.RepeatWrapping
-      map.anisotropy = 8
-      return map
-    }))
+  const center = view.fit()
+  if (center) {
+    view.controls.target.copy(center)
+    view.controls.update()
   }
-  return textures.get(asset)
+  view.draw()
 }
 
 async function loadPart(p) {
   const id = run
   p.state = 'loading'
   try {
-    const [text, ...maps] = await Promise.all([
-      api.get(`/api/models/${encodeURIComponent(models.value[current.value].name)}/${encodeURIComponent(p.name)}`).then((r) => r.text()),
-      ...p.textures.map((t) => t && loadTexture(t)),
-    ])
+    const object = await view.loadPart(models.value[current.value].name, p)
     if (id !== run) return
-    const object = new OBJLoader().parse(text)
-    object.name = p.name
-    if (p.matrix) object.applyMatrix4(new THREE.Matrix4().set(...p.matrix)) // 有的部件方向和别的不一样，转正
-    // 一个部件可以分成几段，每段各用一张贴图
-    object.children.forEach((o, i) => {
-      const map = maps[Math.min(i, maps.length - 1)] || null
-      o.material = new THREE.MeshLambertMaterial({ map, color: map ? 0xffffff : 0x9a9aa4, side: THREE.DoubleSide })
-    })
     object.visible = p.on
     view.root.add(object)
     p.state = 'done'
-    if (!moved) fit()
-    view.draw()
+    if (moved) view.draw()
+    else fit()
   } catch (e) {
     if (id !== run) return
     p.state = 'error'
@@ -167,7 +103,7 @@ async function loadPart(p) {
 function load() {
   run++
   moved = false
-  clear()
+  view.clear()
   parts.value = models.value[current.value].parts.map((p) => ({ ...p, state: '', error: '' }))
   for (const p of parts.value) if (p.on) loadPart(p)
 }
@@ -180,27 +116,30 @@ function toggle(p, on) {
   view.draw()
 }
 
-watch(current, () => view && load())
-watch(() => props.show, async (show) => {
-  if (!show) return close()
-  models.value = []
-  parts.value = []
-  current.value = 0
+watch(current, load)
+onMounted(async () => {
   message.value = '正在找模型…'
-  const id = ++run
   try {
-    const found = await api.get(`/api/assets/${props.assetId}/models`)
-    await nextTick()
-    if (id !== run) return
     open()
+    const found = await api.get(`/api/assets/${props.assetId}/models`)
+    if (!view) return
     models.value = found
     message.value = ''
     load()
   } catch (e) {
-    if (id === run) message.value = e.message
+    message.value = e.message
   }
-}, { immediate: true })
-onUnmounted(close)
+})
+onUnmounted(() => {
+  run++
+  if (!view) return
+  view.clear()
+  view.observer?.disconnect()
+  view.controls?.dispose()
+  view.renderer.dispose()
+  view.renderer.forceContextLoss() // 浏览器同时只能开十几个，用完马上还
+  view = null
+})
 </script>
 
 <style scoped>
@@ -211,8 +150,13 @@ onUnmounted(close)
 .side { width: 210px; display: flex; flex-direction: column; gap: 6px; overflow: auto; font-size: 13px; }
 .name { font-weight: 600; word-break: break-all; }
 .bad { color: #e88080; }
+.big { position: absolute; top: 8px; right: 8px; }
+.compact { flex-direction: column; height: auto; }
+.compact .stage { flex: none; height: 420px; }
+.compact .side { width: auto; flex-flow: row wrap; gap: 4px 12px; }
+.compact .side > :first-child, .compact .side > p { width: 100%; margin: 0; }
 @media (max-width: 700px) {
-  .wrap { flex-direction: column; height: 78vh; }
-  .side { width: auto; max-height: 30%; }
+  .wrap:not(.compact) { flex-direction: column; height: 78vh; }
+  .wrap:not(.compact) .side { width: auto; max-height: 30%; }
 }
 </style>

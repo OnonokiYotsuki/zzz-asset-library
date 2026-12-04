@@ -741,8 +741,8 @@ def test_models(env, monkeypatch):
 
     c = TestClient(app_mod.app)
     ids = {r["name"]: r["id"] for r in db_mod.get_db(lib).query("SELECT id, name FROM assets")}
-    has = {n: c.get(f"/api/assets/{i}").json()["has_model"] for n, i in ids.items()}
-    assert has == {"Ann_Body_D.png": True, "Ann_Body_N.png": True, "Other_D.png": False}
+    has = {n: c.get(f"/api/assets/{i}").json()["model"] for n, i in ids.items()}
+    assert has == {"Ann_Body_D.png": "Ann", "Ann_Body_N.png": "Ann", "Other_D.png": None}
     (model,) = c.get(f"/api/assets/{ids['Ann_Body_N.png']}/models").json()
     assert [(p["name"], p["on"], p["textures"]) for p in model["parts"]] == [
         ("Ann_Body", True, [ids["Ann_Body_D.png"], None]), ("Ann_Weapon", False, [ids["Ann_Body_D.png"], None]),
@@ -757,6 +757,45 @@ def test_models(env, monkeypatch):
     job = run_job(lambda j: unpack.run_unpack(j, s, ["model"]))
     assert job.status == "done" and job.stats["model"]["added"] == 1
     assert json.loads((lib / "models.json").read_text("utf-8"))["version"] == "3.4.0"
+
+
+def test_model_cards(env):
+    """同一个模型的贴图在列表里合成一张，封面由浏览器画好存进来，导出时带上全部贴图。"""
+    import io as _io
+    from PIL import Image
+    from fastapi.testclient import TestClient
+    from zzzlib import app as app_mod, unpack
+
+    tmp, settings = env
+    names = ("Ann_Body_D", "Ann_Body_N", "Ann_Face_D", "Other_D")
+    game = make_game(tmp, {"1.blk": "@".join(f"Texture2D/{n}.png|8|8" for n in names).replace("@", chr(10))})
+    lib = tmp / "lib"
+    lib.mkdir()
+    parts = [{"name": n, "mesh": n, "file": "1.blk", "textures": [f"{n}_D"]} for n in ("Ann_Body", "Ann_Face")]
+    (lib / "models.json").write_text(json.dumps({"version": "99.0", "models": [{"name": "Ann", "parts": parts}]}), "utf-8")
+    s = settings.save({
+        "game_dir": str(game), "library_dir": str(lib), "animestudio_cli": tool_path(tmp, "fake_animestudio.py"),
+        "export_dir": str(tmp / "out"), "workers": 1,
+    })
+    assert run_job(lambda j: unpack.run_unpack(j, s, ["image"])).status == "done"
+
+    c = TestClient(app_mod.app)
+    cards = lambda merge: {i["name"]: i for i in c.get("/api/assets", params={"merge": merge}).json()["items"]}  # noqa: E731
+    assert len(cards(False)) == 4 and not any("model" in i for i in cards(False).values())
+    card = cards(True)["Ann_Body_D.png"]
+    assert len(cards(True)) == 2 and card["sizes"] == 3 and card["model"] == {"name": "Ann", "thumb": 0}
+    assert c.get("/api/stats", params={"merge": True}).json()["topics"]["model"] == {"角色模型": 1, "其他": 1}
+    assert [v["name"] for v in c.get(f"/api/assets/{card['id']}").json()["versions"]] == ["Ann_Body_D.png", "Ann_Body_N.png", "Ann_Face_D.png"]
+
+    assert c.get("/api/models/Ann/thumb").status_code == 404
+    png = _io.BytesIO()
+    Image.new("RGBA", (600, 600)).save(png, "PNG")
+    put = lambda name, data: c.put(f"/api/models/{name}/thumb", content=data, headers={"Content-Type": "image/png"}).status_code  # noqa: E731
+    assert (put("Ann", png.getvalue()), put("Ann", b"x"), put("Bob", png.getvalue())) == (200, 422, 422)
+    assert c.get("/api/models/Ann/thumb").status_code == 200 and cards(True)["Ann_Body_D.png"]["model"]["thumb"]
+
+    assert c.post("/api/export/folder", json={"ids": [card["id"]], "merge": True}).json()["ok"] == 3
+    assert c.post("/api/export/folder", json={"ids": [card["id"]]}).json()["ok"] == 1
 
 
 def test_model_map(tmp_path):

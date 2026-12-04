@@ -103,7 +103,7 @@
         </n-input>
         <n-select v-model:value="sort" :options="sortOptions" style="width: 140px" size="medium" />
         <n-checkbox v-model:checked="showRemoved">显示已移除</n-checkbox>
-        <n-checkbox v-if="kind === 'image'" v-model:checked="merge" title="同一张图的不同版本只显示一张，点开可以看全部">合并同图</n-checkbox>
+        <n-checkbox v-if="kind === 'image'" v-model:checked="merge" title="同一张图的不同版本、同一个 3D 模型的贴图只显示一张，点开可以看全部">合并同图</n-checkbox>
         <span class="dim count">{{ total }} 个</span>
         <span v-if="folder" class="crumb">
           📁 {{ folder }} <n-button text size="tiny" @click="folder = ''">✕</n-button>
@@ -142,20 +142,21 @@
         <div v-if="kind === 'image'" class="grid">
           <div
             v-for="a in items" :key="a.id" :data-id="a.id" class="card"
-            v-memo="[a, a.favorite, a.frames, a.note, a.tags, a.removed, a.sizes, selected.has(a.id), selectMode || selected.size > 0]"
+            v-memo="[a, a.favorite, a.frames, a.note, a.tags, a.removed, a.sizes, a.model, selected.has(a.id), selectMode || selected.size > 0]"
             :class="{ sel: selected.has(a.id), removed: a.removed }"
             @click="onClick(a, $event)"
           >
             <div class="thumb checker">
-              <img :src="cardUrl(a)" loading="lazy" :alt="a.name" :class="{ seq: a.category === 'seq' }" />
+              <model-thumb v-if="a.model" :asset="a" />
+              <img v-else :src="cardUrl(a)" loading="lazy" :alt="a.name" :class="{ seq: a.category === 'seq' }" />
               <span v-if="a.favorite" class="fav">★</span>
-              <span v-if="a.sizes > 1" class="sizes">{{ a.sizes }} {{ a.category === 'seq' ? '个版本' : a.topic === 'role/意象影画' ? '张' : '种大小' }}</span>
+              <span v-if="a.sizes > 1" class="sizes">{{ a.sizes }} {{ a.model ? '张贴图' : a.category === 'seq' ? '个版本' : a.topic === 'role/意象影画' ? '张' : '种大小' }}</span>
               <span v-if="selectMode || selected.size" class="check">{{ selected.has(a.id) ? '✓' : '' }}</span>
             </div>
             <div class="meta">
-              <div class="name ellipsis" :title="a.name">{{ a.note || a.title || a.name }}</div>
+              <div class="name ellipsis" :title="a.name">{{ a.note || a.title || a.model?.name || a.name }}</div>
               <div class="sub dim">
-                {{ a.width }}×{{ a.height }}
+                {{ a.model ? `3D 模型${a.speaker ? ' · ' + a.speaker : ''}` : `${a.width}×${a.height}` }}
                 <i v-for="t in a.tags" :key="t.id" class="dot" :style="{ background: t.color }" :title="t.name"></i>
               </div>
             </div>
@@ -221,6 +222,7 @@
     </section>
 
     <AssetDetail
+      :merge="merge"
       v-model:id="detailId" :tags="tags" @changed="onDetailChanged" @tags-changed="loadTags"
       @play="togglePlay" :playing-id="playingId" @step="stepDetail"
     />
@@ -253,6 +255,7 @@ import { NButton, NCheckbox, NInput, NModal, NSelect, NSpace, NSpin, NTag, useMe
 import { api, downloadZip, formatDuration, formatSize, IMAGE_CATEGORIES, IMAGE_TOPICS, SEQ_FORMATS, cardUrl, seqFormat } from '../api'
 import FolderTree from '../components/FolderTree.vue'
 import AssetDetail from '../components/AssetDetail.vue'
+import ModelThumb from '../components/ModelThumb.vue'
 import RolePicker from '../components/RolePicker.vue'
 import TagManager from '../components/TagManager.vue'
 
@@ -505,7 +508,7 @@ async function refreshTagsOfVisible() {
 }
 async function exportFolder(ids) {
   try {
-    const r = await api.post('/api/export/folder', { ids, seq: seqFormat.value })
+    const r = await api.post('/api/export/folder', { ids, seq: seqFormat.value, merge: merge.value })
     if (r.job) msg.info('导出任务已开始，可以在顶部看到进度')
     else if (r.failed.length) msg.warning(`导出 ${r.ok} 个，失败 ${r.failed.length} 个：${r.failed[0].error}`)
     else msg.success(`已导出 ${r.ok} 个到 ${r.target}`)
@@ -516,7 +519,7 @@ async function exportFolder(ids) {
 async function exportZip(ids) {
   zipping.value = true
   try {
-    const failed = await downloadZip(ids)
+    const failed = await downloadZip(ids, merge.value)
     if (failed) msg.warning(`有 ${failed} 个素材没能打包`)
   } catch (e) {
     msg.error('打包失败：' + e.message)
@@ -681,7 +684,7 @@ onUnmounted(() => { observer?.disconnect(); offJob() })
 .card.removed { opacity: .45; }
 .thumb { position: relative; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; }
 .thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
-.thumb img.seq { width: 100%; height: 100%; }
+.thumb img.seq, .thumb img.model { width: 100%; height: 100%; }
 .fav { position: absolute; top: 4px; right: 6px; color: var(--accent); text-shadow: 0 0 3px #000; }
 .check {
   position: absolute; top: 6px; left: 6px; width: 18px; height: 18px; border-radius: 4px; border: 2px solid #fff8;

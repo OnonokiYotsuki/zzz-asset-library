@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue'
+import { reactive, ref, watch } from 'vue'
 
 async function request(method, url, body) {
   const opts = { method, headers: {} }
@@ -61,11 +61,11 @@ const savedFormat = localStorage.getItem('zzz.seqFormat')
 export const seqFormat = ref(SEQ_FORMATS.some((f) => f.value === savedFormat) ? savedFormat : 'mp4')
 watch(seqFormat, (v) => localStorage.setItem('zzz.seqFormat', v))
 
-export async function downloadZip(ids) {
+export async function downloadZip(ids, merge) {
   const r = await fetch('/api/export/zip', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ids, seq: seqFormat.value }),
+    body: JSON.stringify({ ids, seq: seqFormat.value, merge }),
   })
   if (!r.ok) {
     let msg = r.status
@@ -108,6 +108,9 @@ export const IMAGE_TOPICS = [
   { value: 'tutorial', label: '教程' },
   { value: 'misc', label: '其他界面', hint: '按钮、边框、文字等' },
 ]
+
+// 这次打开页面后新画好的 3D 封面：模型名 → 画好的时间
+export const modelThumbs = reactive({})
 
 // 缩略图长期缓存，图片更新后大小会变，网址也跟着变
 export const thumbUrl = (a) => `/api/assets/${a.id}/thumb?v=${a.size}`

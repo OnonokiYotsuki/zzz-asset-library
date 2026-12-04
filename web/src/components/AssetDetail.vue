@@ -5,10 +5,12 @@
         <div class="head">
           <n-button size="tiny" quaternary title="上一个（←）" @click="emit('step', -1)">‹</n-button>
           <n-button size="tiny" quaternary title="下一个（→）" @click="emit('step', 1)">›</n-button>
-          <span class="ellipsis" :title="a.name">{{ a.note || a.title || a.name }}</span>
+          <span class="ellipsis" :title="a.name">{{ a.note || a.title || (in3d && a.model) || a.name }}</span>
         </div>
       </template>
       <frame-player v-if="a.category === 'seq' && !sheet" :key="a.id" :asset="a" @sheet="sheet = true" @info="(v) => (anim = v)" @edited="refresh" />
+      <model-viewer v-else-if="in3d && !big" :key="`3d${a.id}`" compact :asset-id="a.id" @big="big = true" />
+      <div v-else-if="in3d" class="preview dim">正在大窗口里看</div>
       <div v-else-if="a.kind === 'image'" class="preview checker" :class="{ zoom }" @click="zoom = !zoom">
         <img :key="a.id" :src="imgSrc" :alt="a.name" :style="imgStyle" />
       </div>
@@ -38,9 +40,11 @@
 
       <n-button v-if="a.category === 'seq' && sheet" size="small" class="replay" @click="sheet = false">▶ 播放动画</n-button>
 
+      <n-button v-if="a.model && sheet" size="small" type="primary" ghost class="replay" @click="sheet = false">看 3D 模型</n-button>
+
       <div v-if="a.versions.length > 1" class="versions">
-        <div class="label">这张图的全部版本（点击切换）</div>
-        <button v-for="v in a.versions" :key="v.id" :class="{ on: isCurrent(v) }" :title="v.folder + '/' + v.name" @click="emit('update:id', v.id)">
+        <div class="label">{{ a.model ? '这个模型的贴图（点击查看）' : '这张图的全部版本（点击切换）' }}</div>
+        <button v-for="v in a.versions" :key="v.id" :class="{ on: isCurrent(v) }" :title="v.folder + '/' + v.name" @click="pickVersion(v)">
           <span class="checker"><img :src="thumbUrl(v)" /></span>
           {{ v.width }}×{{ v.height }}
           <small class="dim">{{ versionLabel(v) }}</small>
@@ -51,7 +55,6 @@
         <n-button size="small" :type="a.favorite ? 'primary' : 'default'" @click="toggleFav">
           {{ a.favorite ? '★ 已收藏' : '☆ 收藏' }}
         </n-button>
-        <n-button v-if="a.has_model" size="small" type="primary" ghost @click="model = true">看 3D</n-button>
         <n-button v-if="a.category === 'seq' && anim" size="small" :loading="making === 'mp4'" :disabled="!!making" @click="downloadVideo('mp4')">下载视频</n-button>
         <n-button
           v-if="a.category === 'seq' && anim" size="small" :loading="making === 'webp'" :disabled="!!making"
@@ -99,7 +102,9 @@
         <n-descriptions-item label="导出文件名"><span class="mono brk">{{ a.export_name }}</span></n-descriptions-item>
         <n-descriptions-item v-if="a.removed" label="状态"><n-tag type="warning" size="small">游戏中已移除</n-tag></n-descriptions-item>
       </n-descriptions>
-      <model-viewer v-if="model" v-model:show="model" :asset-id="a.id" />
+      <n-modal v-model:show="big" preset="card" :title="a.model" style="width: min(1100px, 96vw)">
+        <model-viewer :asset-id="a.id" />
+      </n-modal>
     </n-drawer-content>
   </n-drawer>
 </template>
@@ -107,23 +112,25 @@
 <script setup>
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  NButton, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NSelect, NTag, useMessage,
+  NButton, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NModal, NSelect, NTag, useMessage,
 } from 'naive-ui'
 import FramePlayer from './FramePlayer.vue'
 import { api, formatDuration, formatSize, IMAGE_CATEGORIES, IMAGE_TOPICS, seqFormat, thumbUrl } from '../api'
 
-const props = defineProps({ id: Number, tags: Array, playingId: Number })
+const props = defineProps({ id: Number, merge: Boolean, tags: Array, playingId: Number })
 const emit = defineEmits(['update:id', 'changed', 'tags-changed', 'play', 'step'])
 const msg = useMessage()
 const a = ref(null)
 const note = ref('')
 const zoom = ref(false)
-const sheet = ref(false) // 序列帧：看整张图，不播放
-const model = ref(false) // 正在看 3D
+const sheet = ref(false) // 看整张图：序列帧不播放，3D 贴图不显示模型
+const in3d = computed(() => !!a.value?.model && !sheet.value)
+const big = ref(false) // 在大窗口里看 3D
 const ModelViewer = defineAsyncComponent({ // 3D 库比较大，用到才加载
   loader: () => import('./ModelViewer.vue'),
   onError: (_e, _retry, fail) => {
-    model.value = false
+    big.value = false
+    sheet.value = true
     msg.error('没有加载成功，请刷新页面再试')
     fail()
   },
@@ -168,8 +175,16 @@ const categoryLabel = computed(() => {
   const cat = label(IMAGE_CATEGORIES, a.value?.category) || a.value?.category
   return [...new Set([cat, label(IMAGE_TOPICS, topic) || topic, sub])].filter(Boolean).join(' / ')
 })
+let picked = false // 点的是这个模型的某张贴图
+function pickVersion(v) {
+  if (a.value.model) {
+    if (v.id === a.value.id) sheet.value = true
+    else picked = true
+  }
+  emit('update:id', v.id)
+}
 // 完全一样的版本只列一个，所以按内容而不是 id 判断
-const isCurrent = (v) => ['name', 'width', 'height', 'size'].every((k) => v[k] === a.value[k])
+const isCurrent = (v) => !in3d.value && ['name', 'width', 'height', 'size'].every((k) => v[k] === a.value[k])
 function versionLabel(v) {
   if (a.value.category === 'ui') {
     const part = v.name.match(/^Mindscape_\d{4}_(.+)\.png$/)?.[1] // 意象影画是几张不同的图，标上编号
@@ -199,7 +214,7 @@ function showImage(asset) {
 }
 
 function onKey(e) {
-  if (props.id == null || model.value || e.ctrlKey || e.altKey || e.metaKey) return
+  if (props.id == null || big.value || e.ctrlKey || e.altKey || e.metaKey) return
   if (e.target.closest?.('input, textarea, video, [contenteditable]')) return
   const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
   if (d) { e.preventDefault(); emit('step', d) }
@@ -209,14 +224,17 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 
 watch(() => props.id, async (id) => {
   zoom.value = false
-  sheet.value = false
-  model.value = false
+  // 列表里是一张张贴图时先看贴图；是模型卡片时直接看 3D
+  const flat = picked || !props.merge
+  picked = false
+  big.value = false
   videoLoading.value = true
   videoError.value = ''
   if (id == null) return
   try {
     const asset = await api.get(`/api/assets/${id}`)
     if (props.id !== id) return // 连续切换时丢掉过时的结果
+    sheet.value = !!asset.model && flat
     a.value = asset
     note.value = asset.note
     if (asset.kind === 'image') showImage(asset)

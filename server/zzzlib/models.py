@@ -2,6 +2,7 @@
 
 这份对照表（models.json）随程序附带，看 3D 时按它现场解出部件。游戏更新后文件位置会变，
 解包时勾选 3D 模型会重新扫描游戏文件，把新的对照表存进素材库。
+同一模型的贴图在列表里合成一张卡片，随程序附带的表有变动时，把 category.RULES_VERSION 加一。
 
 对照表是这样查出来的：
   角色预制体（Avatar_..._Model）→ 部件（SkinnedMeshRenderer）→ 材质 → 主贴图
@@ -10,6 +11,7 @@
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -254,11 +256,11 @@ def _version_key(version: str) -> list[int]:
     return [int(n) for n in re.findall(r"\d+", version)]
 
 
-def load(settings: Settings) -> dict:
+def load(library: Path) -> dict:
     """对照表 {version, models}。素材库里存过新的就用新的。"""
     table = json.loads(BUILT_IN.read_text("utf-8"))
     try:
-        saved = json.loads((settings.library_path / "models.json").read_text("utf-8"))
+        saved = json.loads((library / "models.json").read_text("utf-8"))
     except (OSError, ValueError):
         return table
     return saved if _version_key(saved["version"]) >= _version_key(table["version"]) else table
@@ -267,12 +269,18 @@ def load(settings: Settings) -> dict:
 _tables: dict = {}
 
 
-def _table(settings: Settings) -> dict:
+def _table(library: Path) -> dict:
     """load 的结果留在内存里，对照表文件变了才重新读。"""
-    saved = settings.library_path / "models.json"
+    saved = library / "models.json"
     key = str(saved), saved.stat().st_mtime_ns if saved.is_file() else 0
     if key not in _tables:
-        table = load(settings)
+        table = load(library)
+        table["models"].sort(key=lambda m: (len(m["name"]), m["name"]))  # 名字短的（原皮）在前
+        table["names"] = {m["name"] for m in table["models"]}
+        table["owner"] = {}  # 贴图 → 模型，几套皮肤共用的算原皮的
+        for m in table["models"]:
+            for t in (t for p in m["parts"] for t in p["textures"] if t):
+                table["owner"].setdefault(_base(t), m["name"])
         _tables.clear()
         _tables[key] = table
     return _tables[key]
@@ -285,13 +293,68 @@ def _base(texture: str) -> str:
     return re.sub(r"_[A-Z]$", "", texture).lower()
 
 
+def _owner(table: dict, texture: str) -> str | None:
+    """先看模型用没用到；没直接用到的按名字归，如 Aokaku_Weapon_A 归 Aokaku。席德名下的花草石头是场景。"""
+    found = table["owner"].get(_base(texture))
+    if found or re.search("_(?:Plant|Stone)_", texture):
+        return found
+    parts = texture.split("_")
+    return next((n for i in range(len(parts) - 1, 0, -1) if (n := "_".join(parts[:i])) in table["names"]), None)
+
+
+def owner(library: Path, asset) -> str | None:
+    """这张贴图属于哪个模型。"""
+    if asset["kind"] != "image" or asset["category"] != "model":
+        return None
+    return _owner(_table(library), stem(asset["name"]))
+
+
+def find_groups(rows, library: Path) -> dict[int, list[int]]:
+    """同一个模型的贴图：{代表图 id: [全部 id]}，rows 是 3D 贴图。"""
+    table = _table(library)
+    found: dict = defaultdict(list)
+    for r in rows:
+        if name := _owner(table, stem(r["name"])):
+            found[name].append(r)
+
+    def rank(r):  # 用身体的颜色贴图当代表
+        name = stem(r["name"])
+        return not name.endswith("_D"), not re.search("Body|Map1", name), bool(EXTRA.search(name)), -(r["width"] or 0), name, r["id"]
+
+    return {min(same, key=rank)["id"]: [r["id"] for r in same] for same in found.values()}
+
+
+def thumb_file(settings: Settings, model: str) -> Path:
+    """列表里的 3D 封面，由浏览器画好后存进来。"""
+    version = _table(settings.library_path)["version"]
+    return settings.library_path / "cache" / "thumbs" / (re.sub(r"[^\w\-]", "_", f"model_{version}_{model}") + ".webp")
+
+
+def save_thumb(settings: Settings, model: str, data: bytes) -> None:
+    from PIL import Image
+
+    if all(m["name"] != model for m in _table(settings.library_path)["models"]):
+        raise MediaError("没有这个模型")
+    out = thumb_file(settings, model)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            im.thumbnail((480, 480))
+            part = out.with_suffix(f".{threading.get_ident()}.part")
+            im.save(part, "WEBP", quality=85, method=4)
+    except OSError as e:
+        raise MediaError("不是图片") from e
+    os.replace(part, out)
+
+
 def find(settings: Settings, asset) -> list[dict]:
-    """用到这张贴图的模型，名字短的（原皮）在前。"""
+    """用到这张贴图的模型，第一个就是 owner。"""
     if asset["kind"] != "image" or asset["category"] != "model":
         return []
-    base = _base(stem(asset["name"]))
-    found = [m for m in _table(settings)["models"] if any(t and _base(t) == base for p in m["parts"] for t in p["textures"])]
-    return sorted(found, key=lambda m: (len(m["name"]), m["name"]))
+    table, base = _table(settings.library_path), _base(stem(asset["name"]))
+    return [m for m in table["models"] if any(t and _base(t) == base for p in m["parts"] for t in p["textures"])] or [
+        m for m in table["models"] if m["name"] == _owner(table, stem(asset["name"]))
+    ]
 
 
 # 手里拿的和飘在旁边的东西，默认不显示
@@ -363,7 +426,7 @@ def _extract(settings: Settings, table: dict, blk: Path, procs: set | None = Non
 
 def mesh_file(settings: Settings, model: str, part: str) -> Path:
     """部件的网格（OBJ），没解过就现场从游戏文件里解。"""
-    table = _table(settings)
+    table = _table(settings.library_path)
     found = next((p for m in table["models"] if m["name"] == model for p in m["parts"] if p["name"] == part), None)
     if not found:
         raise MediaError("没有这个模型")
@@ -416,7 +479,7 @@ def run(job: Job, settings: Settings, data_dir: Path) -> None:
     stats = job.stats.setdefault("model", {"added": 0, "updated": 0, "removed": 0, "errors": 0})
     blocks = _blocks(data_dir)
     version = gamefs.detect_version(data_dir)
-    table = load(settings)
+    table = load(settings.library_path)
     files = {p["file"] for m in table["models"] for p in m["parts"]}
     if (version and version != table["version"]) or not files <= blocks.keys():
         table = {"version": version or table["version"], "models": _scan(job, settings, blocks, procs)}
