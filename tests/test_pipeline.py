@@ -249,6 +249,33 @@ def test_audio_64bit_id(env):
     assert detail["wem_id"] == wem_id and detail["export_name"].endswith(f"/{wem_id}.wav")
 
 
+def test_clear_cache(env, monkeypatch):
+    """只清理选中的缓存，不碰素材和数据库。"""
+    from fastapi.testclient import TestClient
+    from zzzlib import app as app_mod
+
+    tmp, settings = env
+    settings.save({"library_dir": str(tmp / "lib")})
+    files = {k: tmp / "lib" / k for k in ("cache/thumbs/1.webp", "cache/audio/a.wav", "cache/video/tmp1/out.mp4", "assets/1.png")}
+    for f in files.values():
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x" * 10)
+    c = TestClient(app_mod.app)
+    assert {x["key"]: x["size"] for x in c.get("/api/cache").json()} == {"thumbs": 10, "video": 10, "audio": 10, "zips": 0}
+
+    clear = lambda *keys: c.post("/api/cache/clear", json={"keys": keys})  # noqa: E731
+    assert clear("../assets").status_code == 400
+    assert clear("thumbs").status_code == 200
+    assert [f.exists() for f in files.values()] == [False, True, True, True]
+    clear("video")  # 正在转换的视频先留着
+    assert files["cache/video/tmp1/out.mp4"].exists()
+    os.utime(tmp / "lib/cache/video/tmp1", (0, 0))
+    clear("video", "audio")
+    assert [f.exists() for f in files.values()] == [False, False, False, True]
+    monkeypatch.setattr(app_mod.jobs, "busy", lambda: True)
+    assert clear("thumbs").status_code == 409
+
+
 def test_install_buttons_have_backend(env):
     """设置页每个安装按钮请求的工具，后端都要认识。"""
     import re

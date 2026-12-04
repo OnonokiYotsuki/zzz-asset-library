@@ -98,6 +98,22 @@ def install_tools(data: dict = Body(...)):
     return job.to_dict()
 
 
+@app.get("/api/cache")
+def get_cache():
+    return media.cache_usage(S())
+
+
+@app.post("/api/cache/clear")
+def clear_cache(data: dict = Body(...)):
+    keys = [k for k in media.CACHES if k in data.get("keys", [])]
+    if not keys:
+        raise HTTPException(400, "没有选择要清理的缓存")
+    if jobs.busy():
+        raise HTTPException(409, "任务运行中，请等它结束再清理")
+    media.clear_cache(S(), keys)
+    return media.cache_usage(S())
+
+
 # ------------------------------------------------------------------ 任务
 
 @app.get("/api/job")

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import zipfile
 from pathlib import Path
 
@@ -23,6 +24,40 @@ _decode_guard = threading.Lock()
 
 class MediaError(RuntimeError):
     pass
+
+
+CACHES = {"thumbs": "缩略图", "video": "视频", "audio": "音频", "zips": "导出的压缩包"}
+
+
+def cache_usage(settings: Settings) -> list[dict]:
+    out = []
+    for key, name in CACHES.items():
+        root = settings.library_path / "cache" / key
+        sizes = []
+        for e in os.scandir(root) if root.is_dir() else ():
+            try:
+                if e.is_file():
+                    sizes.append(e.stat().st_size)
+                else:
+                    sizes += [p.stat().st_size for p in Path(e.path).rglob("*") if p.is_file()]
+            except OSError:
+                pass  # 统计时刚好被删掉
+        out.append({"key": key, "name": name, "files": len(sizes), "size": sum(sizes)})
+    return out
+
+
+def clear_cache(settings: Settings, keys: list[str]) -> None:
+    """清掉缓存，正在使用的文件跳过。这些文件用到时都会重新生成。"""
+    for key in keys:
+        root = settings.library_path / "cache" / key
+        for e in list(os.scandir(root)) if root.is_dir() else ():
+            try:
+                if e.is_file():
+                    os.unlink(e.path)
+                elif time.time() - e.stat().st_mtime > 3600:  # 较新的文件夹可能正在转换视频
+                    shutil.rmtree(e.path, ignore_errors=True)
+            except OSError:
+                pass
 
 
 def thumbnail(settings: Settings, asset) -> Path:

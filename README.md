@@ -39,7 +39,7 @@
 | 位置 | 内容 |
 |---|---|
 | `data/settings.json` | 设置 |
-| `library/`（可在设置里改） | `library.db` 数据库、`assets/` 解出的图片、`cache/` 缩略图和解码后的音频 |
+| `library/`（可在设置里改） | `library.db` 数据库、`assets/` 解出的图片、`cache/` 缩略图和解码后的音频（可在设置里清理） |
 | `exports/`（可在设置里改） | “导出到文件夹”的结果 |
 | `tools/` | 下载的 AnimeStudio、vgmstream |
 

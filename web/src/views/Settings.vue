@@ -111,6 +111,18 @@
         <n-button @click="loadCheck">重新检测</n-button>
       </n-space>
     </n-card>
+
+    <n-card v-if="cache" size="small" class="card" title="缓存">
+      <p class="dim small hint">浏览和下载时生成的文件，删掉后用到时会重新生成，不影响素材、标签和收藏。</p>
+      <div v-for="c in cache" :key="c.key" class="cache">
+        <span>{{ c.name }}</span>
+        <span class="dim">{{ c.files ? `${formatSize(c.size)}，${c.files} 个文件` : '空' }}</span>
+        <n-button size="tiny" :disabled="!c.files || jobRunning || !!clearing" :loading="clearing === c.key" @click="clearCache([c.key], c.key)">清理</n-button>
+      </div>
+      <n-button class="mt" size="small" :disabled="!cacheSize || jobRunning || !!clearing" :loading="clearing === 'all'" @click="clearCache(cache.map((c) => c.key), 'all')">
+        全部清理{{ cacheSize ? `（${formatSize(cacheSize)}）` : '' }}
+      </n-button>
+    </n-card>
   </div>
 </template>
 
@@ -119,7 +131,7 @@ import { computed, defineComponent, h, inject, onMounted, ref, watch } from 'vue
 import {
   NButton, NCard, NDivider, NForm, NFormItem, NGi, NGrid, NInput, NInputNumber, NSelect, NSpace, useMessage,
 } from 'naive-ui'
-import { api } from '../api'
+import { api, formatSize } from '../api'
 
 const Status = defineComponent({
   props: { s: Object },
@@ -135,6 +147,27 @@ const typeOptions = ['Texture2D', 'Sprite'].map((v) => ({ label: v, value: v }))
 const jobRunning = computed(() => job.value?.status === 'running')
 const toolJob = computed(() => (job.value?.kind === 'tools' ? job.value : null))
 
+const cache = ref(null)
+const clearing = ref('')
+const total = (list) => list.reduce((n, c) => n + c.size, 0)
+const cacheSize = computed(() => total(cache.value))
+
+async function loadCache() {
+  try { cache.value = await api.get('/api/cache') } catch (e) { msg.error(e.message) }
+}
+async function clearCache(keys, name) {
+  clearing.value = name
+  const before = cacheSize.value
+  try {
+    cache.value = await api.post('/api/cache/clear', { keys })
+    msg.success(`已清理 ${formatSize(Math.max(0, before - cacheSize.value))}`)
+  } catch (e) {
+    msg.error(e.message)
+  } finally {
+    clearing.value = ''
+  }
+}
+
 async function load() {
   form.value = await api.get('/api/settings')
 }
@@ -148,6 +181,7 @@ async function save() {
     form.value = await api.put('/api/settings', form.value)
     msg.success('已保存')
     await loadCheck()
+    loadCache()
   } catch (e) {
     msg.error(e.message)
   } finally {
@@ -168,7 +202,7 @@ async function openExport() {
 watch(() => toolJob.value?.status, async (s, old) => {
   if (old === 'running' && s !== 'running') { await load(); await loadCheck() }
 })
-onMounted(async () => { await load(); loadCheck() })
+onMounted(async () => { await load(); loadCheck(); loadCache() })
 </script>
 
 <style scoped>
@@ -177,6 +211,8 @@ h2 { margin: 0 0 6px; }
 .card { margin-top: 16px; }
 .mt { margin-top: 16px; }
 .small { font-size: 12px; }
+.hint { margin: 0 0 8px; }
+.cache { display: grid; grid-template-columns: 110px 1fr auto; align-items: center; padding: 5px 0; }
 :deep(.ok) { color: #63e2b7; }
 :deep(.n-form-item-feedback-wrapper) { min-height: 0; margin-bottom: 14px; line-height: 1.7; font-size: 12px; }
 :deep(.ok), :deep(.bad) { word-break: break-all; }
