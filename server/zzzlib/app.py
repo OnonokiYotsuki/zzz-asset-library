@@ -1,6 +1,7 @@
 """HTTP 接口 + 前端静态页面。"""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, gamefs, media, tools, unpack
+from . import __version__, frames, gamefs, media, tools, unpack
 from . import settings as settings_mod
 from .category import CATEGORIES, TOPIC_ORDER
 from .db import get_db
@@ -164,7 +165,7 @@ def _tags_for(db, ids: list[int]) -> dict[int, list[dict]]:
 
 ASSET_FIELDS = (
     "id, kind, name, folder, ext, file, wem_id, bank_id, lang, size, width, height,"
-    " first_version, updated_version, removed, favorite, note, source_id, duration, category, topic, group_id"
+    " first_version, updated_version, removed, favorite, note, source_id, duration, category, topic, group_id, frames"
 )
 
 
@@ -177,6 +178,9 @@ def _asset_dict(row) -> dict:
     a = dict(row)
     a["wem_id"] = _unsigned(a["wem_id"])
     a["bank_id"] = _unsigned(a["bank_id"])
+    # 手动改过格子的序列帧，前端用它让缩略图的缓存失效
+    saved = json.loads(a["frames"] or "{}")
+    a["frames"] = "_".join(map(str, saved["grid"])) if saved.get("manual") else ""
     return a
 
 
@@ -419,6 +423,52 @@ def asset_thumb(asset_id: int):
     if a["kind"] != "image":
         raise HTTPException(400, "不是图片")
     return FileResponse(media.thumbnail(S(), a), headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
+def _get_frames_asset(asset_id: int):
+    a = _get_asset(asset_id)
+    if a["category"] != "seq":
+        raise HTTPException(400, "不是序列帧")
+    return a
+
+
+@app.get("/api/assets/{asset_id}/play")
+def asset_play(asset_id: int):
+    """列表里播放的缩略动图。"""
+    path = media.animated_thumbnail(S(), DB(), _get_frames_asset(asset_id))
+    return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
+@app.get("/api/assets/{asset_id}/frames")
+def get_frames(asset_id: int):
+    grid = media.frame_grid(S(), DB(), _get_frames_asset(asset_id))
+    return {
+        "grid": grid and grid._asdict(),
+        "fps": frames.default_fps(grid) if grid else 24,
+        "ffmpeg": bool(media.find_ffmpeg(S())),
+    }
+
+
+@app.put("/api/assets/{asset_id}/frames")
+def put_frames(asset_id: int, data: dict = Body(...)):
+    """手动填写每帧的宽高和帧数；不填宽高就恢复自动识别。"""
+    a = _get_frames_asset(asset_id)
+    if data.get("w") and data.get("h"):
+        grid = frames.manual(a["width"], a["height"], float(data["w"]), float(data["h"]), int(data.get("count") or 0))
+        media.save_frame_grid(DB(), a, grid, manual=True)
+    else:
+        with DB().write() as c:
+            c.execute("UPDATE assets SET frames=NULL WHERE id=?", (asset_id,))
+    return get_frames(asset_id)
+
+
+@app.get("/api/assets/{asset_id}/video")
+def asset_frames_video(asset_id: int, fps: int = Query(24, ge=1, le=60)):
+    """把序列帧下载成 mp4。"""
+    a = _get_frames_asset(asset_id)
+    path = media.frames_video(S(), DB(), a, fps)
+    name = Path(media.export_name(a)).stem + ".mp4"
+    return FileResponse(path, filename=name)
 
 
 @app.get("/api/assets/{asset_id}/file")

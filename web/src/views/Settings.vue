@@ -55,7 +55,7 @@
           </template>
         </n-form-item>
 
-        <n-form-item label="ffmpeg 路径（hoyo-usm 合成视频时需要）">
+        <n-form-item label="ffmpeg 路径（转换视频、下载序列帧视频时需要）">
           <n-input v-model:value="form.ffmpeg" />
           <template #feedback><Status :s="check?.ffmpeg" /></template>
         </n-form-item>

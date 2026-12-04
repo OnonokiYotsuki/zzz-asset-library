@@ -8,7 +8,7 @@
           <span class="ellipsis" :title="a.name">{{ a.note || a.name }}</span>
         </div>
       </template>
-      <frame-player v-if="a.category === 'seq' && !sheet" :key="a.id" :asset="a" @sheet="sheet = true" />
+      <frame-player v-if="a.category === 'seq' && !sheet" :key="a.id" :asset="a" @sheet="sheet = true" @info="(v) => (anim = v)" @edited="refresh" />
       <div v-else-if="a.kind === 'image'" class="preview checker" :class="{ zoom }" @click="zoom = !zoom">
         <img :key="a.id" :src="imgSrc" :alt="a.name" :style="imgStyle" />
       </div>
@@ -51,8 +51,9 @@
         <n-button size="small" :type="a.favorite ? 'primary' : 'default'" @click="toggleFav">
           {{ a.favorite ? '★ 已收藏' : '☆ 收藏' }}
         </n-button>
+        <n-button v-if="a.category === 'seq' && anim" size="small" :loading="making" @click="downloadVideo">下载视频</n-button>
         <n-button size="small" tag="a" :href="`/api/assets/${a.id}/file?download=true`">
-          {{ a.kind === 'video' ? (a.video_playable ? '下载 mp4' : '下载原始 .usm') : '下载' }}
+          {{ a.kind === 'video' ? (a.video_playable ? '下载 mp4' : '下载原始 .usm') : a.category === 'seq' ? '下载原图' : '下载' }}
         </n-button>
         <n-button v-if="a.kind === 'video' && a.video_playable" size="small" tag="a" :href="`/api/assets/${a.id}/file?download=true&raw=true`">
           下载原始 .usm
@@ -109,6 +110,28 @@ const a = ref(null)
 const note = ref('')
 const zoom = ref(false)
 const sheet = ref(false) // 序列帧：看整张图，不播放
+const anim = ref(null) // 序列帧认出格子后的播放速度 { fps }
+const making = ref(false)
+async function downloadVideo() {
+  const url = `/api/assets/${a.value.id}/video?fps=${anim.value.fps}`
+  making.value = true
+  try {
+    // 先等视频合成好，出错时能看到原因
+    const r = await fetch(url)
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || '视频合成失败')
+    const blob = URL.createObjectURL(await r.blob())
+    const name = /filename(?:\*=utf-8''|=")([^;"]+)/i.exec(r.headers.get('content-disposition'))?.[1]
+    const link = Object.assign(document.createElement('a'), {
+      href: blob, download: name ? decodeURIComponent(name) : `${a.value.name.replace(/\.png$/, '')}.mp4`,
+    })
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(blob), 60000)
+  } catch (e) {
+    msg.error(e.message)
+  } finally {
+    making.value = false
+  }
+}
 const videoLoading = ref(true)
 const videoError = ref('')
 async function onVideoError() {
@@ -165,6 +188,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 
 watch(() => props.id, async (id) => {
   zoom.value = false
+  sheet.value = false
   videoLoading.value = true
   videoError.value = ''
   if (id == null) return
@@ -179,6 +203,10 @@ watch(() => props.id, async (id) => {
   }
 })
 
+async function refresh() {
+  a.value = await api.get(`/api/assets/${a.value.id}`)
+  emit('changed', a.value)
+}
 async function patch(data) {
   a.value = await api.patch(`/api/assets/${a.value.id}`, data)
   emit('changed', a.value)

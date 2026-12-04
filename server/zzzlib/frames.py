@@ -1,0 +1,172 @@
+"""序列帧：一段动画的每一帧按格子拼在一张大图里。识别格子，生成动图和视频。
+
+格子大小没有记录，只能从画面里认：相邻两帧很像，所以把图平移正好一格时，和原图的差别会突然变小。
+"""
+from __future__ import annotations
+
+import re
+from typing import NamedTuple
+
+from PIL import Image, ImageChops
+
+SIZE = 1024  # 在缩小的图上识别就够准了
+RATIOS = (188 / 256, 1)  # 游戏里最常见的格子高宽比
+BLANK = 5  # 和底色相差不到这么多（0–255）就算空白
+
+
+class Grid(NamedTuple):
+    w: float  # 每帧的宽高，图被整体缩小过时可能带小数
+    h: float
+    cols: int
+    count: int
+
+
+class Dip(NamedTuple):
+    lag: int
+    at: float  # 精确到小数的平移距离
+    p: float  # 越小越明显
+
+
+def _mean_diff(a: Image.Image, b: Image.Image) -> float:
+    hist = ImageChops.difference(a, b).histogram()
+    return sum(i * n for i, n in enumerate(hist) if n) / max(1, a.width * a.height)
+
+
+def _dips(diff, limit: int, start: int = 8) -> list[Dip]:
+    """找出差别突然变小的平移距离。"""
+    d = {lag: diff(lag) for lag in range(4, limit + 1)}
+    out = []
+    for lag in range(start, limit - 2):
+        if not (d[lag] <= d[lag - 1] and d[lag] <= d[lag + 1]):
+            continue
+        near = range(2, max(3, round(lag * 0.08)) + 1)
+        before = max(d.get(lag - k, 0) for k in near)
+        after = max(d.get(lag + k, 0) for k in near)
+        p = d[lag] / (min(before, after or before) or float("inf"))
+        # 谷底是 V 形
+        at = lag + (d[lag - 1] - d[lag + 1]) / (2 * (max(d[lag - 1], d[lag + 1]) - d[lag]) or 1)
+        if p < 0.98:
+            out.append(Dip(lag, at, p))
+    return out
+
+
+def _smallest(dips: list[Dip], slack: float) -> Dip | None:
+    """差不多明显的里面取最小的：平移两格、三格时也会变小。"""
+    best = min((x.p for x in dips), default=0)
+    return next((x for x in dips if x.p <= best + slack), None)
+
+
+def _refine(dips: list[Dip], first: Dip) -> float:
+    """用平移多格的结果把一格的大小算得更准。"""
+    size, k = first.at, 2
+    while hit := next((x for x in dips if abs(x.lag - size * k) <= 1.5 and x.p < 0.85), None):
+        size, k = hit.at / k, k + 1
+    return size
+
+
+def _snap(x: float, usual) -> float:
+    """离常见尺寸很近就取常见尺寸，免得每格差一点越偏越远。"""
+    return next((y for y in usual if abs(x - y) <= y * 0.015), x)
+
+
+def _fits(total: float, size: float) -> bool:
+    return abs(total - max(1, round(total / size)) * size) <= 2
+
+
+def _from_name(name: str, width: int, height: int) -> Grid | None:
+    """小游戏的图在名字里写了每帧大小和帧数，如 companion_80_idle_size_256_256_8f。"""
+    m = re.search(r"_size_(\d+)_(\d+)_(\d+)f(?:\.|$)", name)
+    if not m:
+        return None
+    fw, fh, count = map(int, m.groups())
+    # 图可能被整体缩小过，取放得下全部帧的最大格子
+    for cols in range(1, count + 1):
+        w = width / cols
+        h = w * fh / fw
+        if cols * int(height / h + 0.01) >= count:
+            return Grid(w, h, cols, count)
+    return None
+
+
+def detect(im: Image.Image, name: str = "") -> Grid | None:
+    """认不出，或者只有一帧时返回 None。"""
+    grid = _from_name(name, im.width, im.height)
+    if grid:
+        return grid if grid.count > 1 else None
+    s = max(1, -(-max(im.size) // SIZE))
+    w, h = im.width // s, im.height // s
+    if min(w, h) < 16:
+        return None
+    im = im.convert("RGBA")
+    # 透明是 0，不透明的黑色是 64，这样两者也分得开
+    gray = im.convert("RGB").convert("L", (1 / 3, 1 / 3, 1 / 3, 0)).point([round(64 + x * 0.749) for x in range(256)])
+    v = ImageChops.multiply(gray, im.getchannel("A")).reduce(s).crop((0, 0, w, h))
+
+    bg = v.getpixel((w - 1, h - 1))
+    content = v.point([255 if abs(x - bg) > BLANK else 0 for x in range(256)])
+    used = (content.getbbox() or (0, 0, 0, h))[3]  # 去掉底部没用到的空白
+
+    part = v.crop((0, 0, w, used)).resize((w, max(1, used // 3)), Image.Resampling.NEAREST)
+    xs = _dips(
+        lambda lag: _mean_diff(part.crop((0, 0, w - lag, part.height)), part.crop((lag, 0, w, part.height))),
+        int(w * 0.52),
+        max(8, round(w / 36)),  # 再小的多半是画面里的网点
+    )
+    first = _smallest(xs, 0.15)
+    tv_w, tv_h = 256 / s, 188 / s  # 空洞电视的画面
+    is_tv = used < h and w >= tv_w * 2 and _fits(used, tv_h)
+    found = first is not None and first.p <= (0.45 if is_tv else 0.85)
+    if not found and not is_tv:
+        return None
+    cw = _snap(_refine(xs, first), [2**k / s for k in range(4, 11)]) if found else tv_w
+    cols = int((w + 1.5) / cw)
+
+    # 一行的最后一帧和下一行的第一帧是连着的，比上下对比更准
+    off = round((cols - 1) * cw)
+    width = min(round(cw), w - off)
+    left, right = v.crop((0, 0, width, used)), v.crop((off, 0, off + width, used))
+    ys = _dips(
+        lambda lag: _mean_diff(right.crop((0, 0, width, used - lag)), left.crop((0, lag, width, used))),
+        int(used * 0.67),
+    )
+    strong = _smallest(ys, 0.12)
+    usual = [r * cw for r in RATIOS if _fits(used, r * cw)]
+    ch = next((x for x in usual if any(abs(y.lag - x) <= 1.5 and y.p < 0.95 for y in ys)), None)
+    if not ch and is_tv and cw == tv_w and not (strong and strong.p < 0.3):
+        ch = tv_h
+    if not ch and strong and (strong.p < 0.6 or not usual):
+        ch = _refine(ys, strong)
+    ch = _snap(ch or (usual[0] if usual else used), [r * cw for r in RATIOS])
+    rows = max(1, int((h + 1.5) / ch))
+
+    def blank(i: int) -> bool:
+        x, y = i % cols, i // cols
+        box = ((x + 0.05) * cw, (y + 0.05) * ch, (x + 0.95) * cw, (y + 0.95) * ch)
+        return content.crop(tuple(map(round, box))).getbbox() is None
+
+    count = cols * rows
+    while count > 1 and blank(count - 1):  # 末尾的空格子不算
+        count -= 1
+    return Grid(round(cw * s * 2) / 2, round(ch * s * 2) / 2, cols, count) if count > 1 else None
+
+
+def manual(width: int, height: int, w: float, h: float, count: int = 0) -> Grid:
+    """按手动填写的每帧宽高排格子，count 为 0 表示放满。"""
+    w, h = min(max(1, w), width), min(max(1, h), height)
+    cols = max(1, int(width / w + 0.01))
+    most = cols * max(1, int(height / h + 0.01))
+    return Grid(w, h, cols, min(count or most, most))
+
+
+def default_fps(grid: Grid) -> int:
+    return 12 if grid.count <= 16 else 24
+
+
+def split(im: Image.Image, grid: Grid, size: tuple[int, int] | None = None, step: int = 1):
+    """逐帧切出来，缩放到 size。"""
+    size = size or (round(grid.w), round(grid.h))
+    im = im.convert("RGBA").convert("RGBa")  # 先转好，不然每切一帧都要转一次整张图
+    for i in range(0, grid.count, step):
+        x, y = (i % grid.cols) * grid.w, (i // grid.cols) * grid.h
+        box = (x, y, min(x + grid.w, im.width), min(y + grid.h, im.height))
+        yield im.resize(size, Image.Resampling.BILINEAR, box).convert("RGBA")

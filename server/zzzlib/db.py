@@ -97,6 +97,7 @@ MIGRATIONS = [
     ("assets", "category", "TEXT"),  # 图片种类，见 category.py
     ("assets", "topic", "TEXT"),  # 普通图片的小类，如 story/C02a
     ("assets", "group_id", "INTEGER"),  # 同一张图的不同版本共用代表图的 id，单独的图为空
+    ("assets", "frames", "TEXT"),  # 序列帧的格子（JSON），见 media.frame_grid
     ("sources", "categories", "TEXT"),  # .blk 已导出过的图片种类（逗号分隔），空表示全部
 ]
 

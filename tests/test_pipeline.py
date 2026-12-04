@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import struct
@@ -441,6 +442,58 @@ def test_seq_groups():
         "SmallBoss005Big": names[8:11],
         "EventIconGrave": names[12:],
     }
+
+
+def test_frames(env, monkeypatch):
+    """序列帧：识别格子、缩略动图、手动调整、合成视频。"""
+    from PIL import Image, ImageDraw
+    from zzzlib import frames, media, unpack
+
+    # 4 列，共 10 帧：一个圆在花纹背景上移动
+    sheet = Image.new("RGBA", (512, 512))
+    d = ImageDraw.Draw(sheet)
+    for i in range(10):
+        x, y = i % 4 * 128, i // 4 * 128
+        d.rectangle((x, y, x + 127, y + 127), (40, 60, 90, 255))
+        d.line((x, y + 127, x + 127, y), (200, 180, 40, 255), 9)
+        d.ellipse((x + 20 + i * 2, y + 30, x + 60 + i * 2, y + 70), (250, 80, 60, 255))
+    assert frames.detect(sheet) == (128, 128, 4, 10)
+    assert frames.detect(Image.new("RGBA", (256, 256), "red")) is None
+    assert frames.detect(Image.new("RGBA", (384, 192)), "loot_5_die_size_256_256_8f.png") == (96, 96, 4, 8)
+    assert frames.detect(Image.new("RGBA", (512, 512)), "weapon_8_single_size_512_512_1f.png") is None
+
+    tmp, settings = env
+    game = make_game(tmp, {"1.blk": "Texture2D/HIA_Seq_001.png|512|512\nTexture2D/Wall_D.png|16|16"})
+    s = settings.save({"game_dir": str(game), "library_dir": str(tmp / "lib"), "animestudio_cli": tool_path(tmp, "fake_animestudio.py")})
+    from fastapi.testclient import TestClient
+    from zzzlib.app import app
+
+    c = TestClient(app)
+    run_job(lambda j: unpack.run_unpack(j, s, ["image"]))
+    a, wall = (c.get("/api/assets", params={"category": cat}).json()["items"][0] for cat in ("seq", "model"))
+    sheet.save(next((tmp / "lib" / "assets").rglob("HIA_Seq_001.png")))
+    url = f"/api/assets/{a['id']}"
+    assert c.get(f"/api/assets/{wall['id']}/play").status_code == 400
+    assert c.get(url + "/frames").json()["grid"] == {"w": 128, "h": 128, "cols": 4, "count": 10}
+
+    def play():
+        r = c.get(url + "/play")
+        assert r.status_code == 200
+        with Image.open(io.BytesIO(r.content)) as im:
+            return im.size, im.n_frames
+
+    assert play() == ((128, 128), 10)
+    c.put(url + "/frames", json={"w": 256, "h": 128, "count": 5})
+    assert play() == ((240, 120), 5)
+    assert c.get(url).json()["frames"]
+    assert c.put(url + "/frames", json={}).json()["grid"]["count"] == 10
+    assert c.get(url).json()["frames"] == ""
+
+    if media.find_ffmpeg(s):
+        r = c.get(url + "/video?fps=12")
+        assert r.status_code == 200 and r.content[4:8] == b"ftyp" and "HIA_Seq_001.mp4" in r.headers["content-disposition"]
+    monkeypatch.setattr(media, "find_ffmpeg", lambda s: None)
+    assert "ffmpeg" in c.get(url + "/video?fps=15").json()["detail"]
 
 
 def test_merge_versions(env, monkeypatch):

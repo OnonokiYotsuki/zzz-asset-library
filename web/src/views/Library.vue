@@ -132,12 +132,12 @@
         <div v-if="kind === 'image'" class="grid">
           <div
             v-for="a in items" :key="a.id" :data-id="a.id" class="card"
-            v-memo="[a, a.favorite, a.note, a.tags, a.removed, a.sizes, selected.has(a.id), selectMode || selected.size > 0]"
+            v-memo="[a, a.favorite, a.frames, a.note, a.tags, a.removed, a.sizes, selected.has(a.id), selectMode || selected.size > 0]"
             :class="{ sel: selected.has(a.id), removed: a.removed }"
             @click="onClick(a, $event)"
           >
             <div class="thumb checker">
-              <img :src="thumbUrl(a)" loading="lazy" :alt="a.name" />
+              <img :src="cardUrl(a)" loading="lazy" :alt="a.name" :class="{ seq: a.category === 'seq' }" />
               <span v-if="a.favorite" class="fav">★</span>
               <span v-if="a.sizes > 1" class="sizes">{{ a.sizes }} {{ a.category === 'seq' ? '个版本' : '种大小' }}</span>
               <span v-if="selectMode || selected.size" class="check">{{ selected.has(a.id) ? '✓' : '' }}</span>
@@ -235,7 +235,7 @@
 import { computed, inject, nextTick, onActivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { NButton, NCheckbox, NInput, NModal, NSelect, NSpace, NSpin, NTag, useMessage } from 'naive-ui'
-import { api, downloadZip, formatDuration, formatSize, IMAGE_CATEGORIES, IMAGE_TOPICS, thumbUrl } from '../api'
+import { api, downloadZip, formatDuration, formatSize, IMAGE_CATEGORIES, IMAGE_TOPICS, cardUrl } from '../api'
 import FolderTree from '../components/FolderTree.vue'
 import AssetDetail from '../components/AssetDetail.vue'
 import TagManager from '../components/TagManager.vue'
@@ -481,7 +481,7 @@ async function exportZip(ids) {
 // ---- 详情回写
 function onDetailChanged(a) {
   const it = items.value.find((x) => x.id === a.id)
-  if (it) Object.assign(it, { favorite: a.favorite, note: a.note, tags: a.tags })
+  if (it) Object.assign(it, { favorite: a.favorite, note: a.note, tags: a.tags, frames: a.frames })
   loadStats()
 }
 
@@ -633,6 +633,7 @@ onUnmounted(() => { observer?.disconnect(); offJob() })
 .card.removed { opacity: .45; }
 .thumb { position: relative; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; }
 .thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.thumb img.seq { width: 100%; height: 100%; }
 .fav { position: absolute; top: 4px; right: 6px; color: var(--accent); text-shadow: 0 0 3px #000; }
 .check {
   position: absolute; top: 6px; left: 6px; width: 18px; height: 18px; border-radius: 4px; border: 2px solid #fff8;

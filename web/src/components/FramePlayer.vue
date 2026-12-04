@@ -20,11 +20,11 @@
     </div>
     <div v-if="editing" class="bar small">
       每帧
-      <n-input-number :value="grid?.w" size="small" :show-button="false" :min="1" placeholder="宽" @update:value="(v) => edit({ w: v })" />
+      <n-input-number :value="grid?.w" size="small" :show-button="false" :update-value-on-input="false" :min="1" placeholder="宽" @update:value="(v) => edit({ w: v })" />
       ×
-      <n-input-number :value="grid?.h" size="small" :show-button="false" :min="1" placeholder="高" @update:value="(v) => edit({ h: v })" />
+      <n-input-number :value="grid?.h" size="small" :show-button="false" :update-value-on-input="false" :min="1" placeholder="高" @update:value="(v) => edit({ h: v })" />
       共
-      <n-input-number :value="grid?.count" size="small" :show-button="false" :min="1" :precision="0" placeholder="帧数" @update:value="(v) => edit({ count: v })" />
+      <n-input-number :value="grid?.count" size="small" :show-button="false" :update-value-on-input="false" :min="1" :precision="0" placeholder="帧数" @update:value="(v) => edit({ count: v })" />
       帧
       <n-button size="small" quaternary @click="reset">自动识别</n-button>
     </div>
@@ -33,13 +33,14 @@
 
 <script setup>
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { NButton, NInputNumber, NSelect, NSlider } from 'naive-ui'
-import { detectFrames } from '../frames'
+import { NButton, NInputNumber, NSelect, NSlider, useMessage } from 'naive-ui'
+import { api } from '../api'
 
 const props = defineProps({ asset: Object })
-const emit = defineEmits(['sheet'])
+const emit = defineEmits(['sheet', 'info', 'edited'])
+const msg = useMessage()
 const FPS = [8, 12, 15, 24, 30, 60].map((value) => ({ value, label: `每秒 ${value} 帧` }))
-const KEY = `zzz.frames.${props.asset.id}` // 手动调整过的格子记在浏览器里
+const URL = `/api/assets/${props.asset.id}/frames`
 
 const canvas = ref(null)
 const img = shallowRef(null)
@@ -60,31 +61,28 @@ function draw() {
   ctx.drawImage(img.value, (frame.value % g.cols) * g.w, Math.floor(frame.value / g.cols) * g.h, g.w, g.h, 0, 0, w, h)
 }
 watch([grid, frame], draw, { flush: 'post' })
+watch([grid, fps], () => emit('info', grid.value && { fps: fps.value }), { immediate: true })
 
-function detect() {
-  grid.value = detectFrames(img.value, props.asset.name)
+function show(r) {
+  grid.value = r.grid
   frame.value = 0
-  if (!grid.value) {
-    status.value = '没认出每一帧的大小，先显示整张图。如果它是动画，可以点“调整格子”填写每帧的宽高。'
-  } else fps.value = grid.value.count <= 16 ? 12 : 24
+  if (r.grid) fps.value = r.fps
+  else status.value = '没认出每一帧的大小，先显示整张图。如果它是动画，可以点“调整格子”填写每帧的宽高。'
+}
+async function save(data) {
+  try {
+    show(await api.put(URL, data))
+    emit('edited')
+  } catch (e) {
+    msg.error(e.message)
+  }
 }
 function edit(change) {
-  const W = img.value.naturalWidth, H = img.value.naturalHeight
-  const g = { w: W, h: H, ...grid.value, ...change }
-  if (!g.w || !g.h) return
-  g.w = Math.min(g.w, W)
-  g.h = Math.min(g.h, H)
-  g.cols = Math.max(1, Math.floor(W / g.w + 0.01))
-  const max = g.cols * Math.max(1, Math.floor(H / g.h + 0.01))
-  g.count = Math.min(change.count || (change.w || change.h ? max : g.count), max)
-  frame.value = Math.min(frame.value, g.count - 1)
-  grid.value = g
-  localStorage.setItem(KEY, JSON.stringify(g))
+  // 改了宽高就重新排满，帧数再另外改
+  const { w, h } = { w: props.asset.width, h: props.asset.height, ...grid.value, ...change }
+  if (w && h) save({ w, h, count: change.count })
 }
-function reset() {
-  localStorage.removeItem(KEY)
-  detect()
-}
+const reset = () => save({})
 
 let raf = 0, last = 0
 function tick(now) {
@@ -99,12 +97,15 @@ function tick(now) {
 let gone = false
 onMounted(() => {
   const el = new Image()
-  el.onload = () => {
-    if (gone) return
-    img.value = el
-    const saved = localStorage.getItem(KEY)
-    if (saved) grid.value = JSON.parse(saved)
-    else detect()
+  el.onload = async () => {
+    try {
+      const r = await api.get(URL)
+      if (gone) return
+      img.value = el
+      show(r)
+    } catch (e) {
+      status.value = e.message
+    }
   }
   el.onerror = () => { status.value = '图片读取失败' }
   el.src = `/api/assets/${props.asset.id}/file`

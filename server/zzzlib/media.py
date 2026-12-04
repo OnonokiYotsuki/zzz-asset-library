@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -10,7 +12,7 @@ import threading
 import zipfile
 from pathlib import Path
 
-from . import gamefs, tools
+from . import frames, gamefs, tools
 from .db import Database
 from .settings import Settings
 
@@ -48,6 +50,89 @@ def image_file(settings: Settings, asset) -> Path:
     return p
 
 
+def frame_grid(settings: Settings, db: Database, asset) -> frames.Grid | None:
+    """序列帧的格子。识别一次就记进数据库，图片更新后（大小会变）重新识别。"""
+    saved = json.loads(asset["frames"] or "{}")
+    if saved.get("size") == asset["size"]:
+        return frames.Grid(*saved["grid"]) if saved["grid"] else None
+    from PIL import Image
+
+    with Image.open(image_file(settings, asset)) as im:
+        grid = frames.detect(im, asset["name"])
+    save_frame_grid(db, asset, grid)
+    return grid
+
+
+def save_frame_grid(db: Database, asset, grid: frames.Grid | None, manual: bool = False) -> None:
+    data = json.dumps({"size": asset["size"], "grid": grid, "manual": manual})
+    with db.write() as c:
+        c.execute("UPDATE assets SET frames=? WHERE id=?", (data, asset["id"]))
+
+
+def animated_thumbnail(settings: Settings, db: Database, asset) -> Path:
+    """序列帧的缩略动图；认不出格子的还是普通缩略图。"""
+    grid = frame_grid(settings, db, asset)
+    if not grid:
+        return thumbnail(settings, asset)
+    src = image_file(settings, asset)
+    key = "_".join(f"{x:g}" for x in grid)
+    out = settings.library_path / "cache" / "thumbs" / f"{asset['id']}_{key}.webp"
+    if out.is_file() and out.stat().st_mtime >= src.stat().st_mtime:
+        return out
+    from PIL import Image
+
+    scale = min(1, 240 / max(grid.w, grid.h))
+    size = (max(1, round(grid.w * scale)), max(1, round(grid.h * scale)))
+    step = -(-grid.count // 48)  # 帧太多时跳着取，播放时长不变
+    with Image.open(src) as im:
+        first, *rest = frames.split(im, grid, size, step)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=out.parent, suffix=".tmp", delete=False) as f:
+        first.save(f, "WEBP", save_all=True, append_images=rest, loop=0, quality=70, method=2,
+                   duration=round(1000 * step / frames.default_fps(grid)))
+    os.replace(f.name, out)
+    return out
+
+
+def find_ffmpeg(settings: Settings) -> str | None:
+    return str(settings.ffmpeg_path) if settings.ffmpeg_path.is_file() else shutil.which("ffmpeg")
+
+
+def frames_video(settings: Settings, db: Database, asset, fps: int) -> Path:
+    """把序列帧合成 mp4。mp4 不支持透明，透明处填深灰色。"""
+    grid = frame_grid(settings, db, asset)
+    if not grid:
+        raise MediaError("没认出每一帧的大小，请先点“调整格子”填写")
+    ffmpeg = find_ffmpeg(settings)
+    if not ffmpeg:
+        raise MediaError("合成视频需要 ffmpeg，请到设置里下载")
+    key = "_".join(f"{x:g}" for x in (*grid, fps))
+    out = settings.library_path / "cache" / "video" / f"{asset['id']}_{asset['size']}_{key}.mp4"
+    if out.is_file():
+        return out
+    from PIL import Image
+
+    raw = bytearray()
+    with Image.open(image_file(settings, asset)) as im:
+        for frame in frames.split(im, grid):
+            # 视频的宽高必须是双数
+            page = Image.new("RGB", (frame.width + frame.width % 2, frame.height + frame.height % 2), (42, 42, 46))
+            page.paste(frame, (0, 0), frame)
+            raw += page.tobytes()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as td:
+        made = Path(td) / "out.mp4"
+        args = [ffmpeg, "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{page.width}x{page.height}",
+                "-r", str(fps), "-i", "-", "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709",
+                "-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(made)]
+        r = subprocess.run(args, input=raw, capture_output=True, timeout=300,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode != 0 or not made.is_file():
+            raise MediaError("视频合成失败：" + r.stderr.decode("utf-8", "replace").strip()[-300:])
+        os.replace(made, out)
+    return out
+
+
 def _source_path(settings: Settings, db: Database, asset) -> Path:
     data_dir = gamefs.find_data_dir(settings.game_dir)
     if not data_dir:
@@ -67,8 +152,6 @@ def video_file(settings: Settings, db: Database, asset) -> Path:
 
 def video_playable(settings: Settings, db: Database, asset) -> Path:
     """调用用户安装的 hoyo-usm 把 .usm 转成 mp4（视频流原样复制，不重新编码），缓存起来。"""
-    import os
-
     out_dir = settings.library_path / "cache" / "video"
     out = out_dir / f"{asset['id']}_{asset['size']}.mp4"
     if out.is_file() and out.stat().st_size > 0:
