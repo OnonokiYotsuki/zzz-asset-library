@@ -13,12 +13,12 @@
           <p v-if="decoding === a.id" class="wait">首次播放需要解码，稍等一下…</p>
         </div>
       </template>
-      <button class="nav prev" :disabled="!view.i" aria-label="上一个" @click="step(-1)"><ico i="left" /></button>
-      <button class="nav next" :disabled="view.i >= view.list.length - 1" aria-label="下一个" @click="step(1)"><ico i="right" /></button>
+      <button class="nav prev" :disabled="!can(-1)" aria-label="上一个" @click="step(-1)"><ico i="left" /></button>
+      <button class="nav next" :disabled="!can(1)" aria-label="下一个" @click="step(1)"><ico i="right" /></button>
     </div>
 
     <div class="head">
-      <b>{{ view.i + 1 }}</b>
+      <b>{{ view.from + view.i + 1 }}</b>
       <button :aria-pressed="!bare" title="显示或收起信息（I）" aria-label="信息" @click="bare = !bare"><ico i="info" /></button>
       <button title="关闭（Esc）" aria-label="关闭" @click="close"><ico i="x" /></button>
     </div>
@@ -62,7 +62,7 @@
     </aside>
 
     <div class="strip" @wheel.prevent="onStripWheel">
-      <button v-for="x in near" :key="x.id" :aria-current="x === card || null" :aria-label="titleOf(x)" @click="goTo(view.list.indexOf(x))">
+      <button v-for="x in near" :key="x.id" :aria-current="x === card || null" :aria-label="titleOf(x)" @click="step(view.list.indexOf(x) - view.i)">
         <img v-if="x.kind === 'image'" v-tone :src="x.model?.thumb ? `/api/models/${encodeURIComponent(x.model.name)}/thumb?v=${x.model.thumb}` : thumbUrl(x)" alt="" /><video-thumb v-else-if="x.kind === 'video'" :asset="x" /><ico v-else i="audio" />
       </button>
     </div>
@@ -106,18 +106,18 @@ const near = computed(() => {
   return list.slice(from, from + 15)
 })
 const close = () => { view.value = null }
-async function goTo(i) {
+const inList = (d) => !!view.value.list[view.value.i + d]
+const can = (d) => inList(d) || !!view.value.pager?.can(d)
+async function step(d) {
   const v = view.value
-  if (i < 0 || i >= v.list.length) return
-  view.value = { ...v, i }
-  // 快看完时接着加载，加载好了再更新一次，后面的才会出现
-  if (v.more && v.list.length - i < 12) {
-    const n = v.list.length
-    await v.more()
-    if (view.value?.list === v.list && v.list.length > n) view.value = { ...view.value }
-  }
+  if (v.turning || !can(d)) return
+  if (inList(d)) { view.value = { ...v, i: v.i + d }; return }
+  // 这一页看完了，翻到前一页或后一页接着看
+  v.turning = true
+  const list = await v.pager.turn(d)
+  v.turning = false
+  if (view.value === v && list.length) view.value = { ...v, list, from: v.pager.before(), i: d > 0 ? 0 : list.length - 1 }
 }
-const step = (d) => goTo(view.value.i + d)
 let rolled = 0
 function onStripWheel(e) {
   rolled += e.deltaMode ? e.deltaY * 30 : e.deltaY

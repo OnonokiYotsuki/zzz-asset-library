@@ -73,9 +73,9 @@ export async function toggleFav(a) {
   try { a.favorite = (await api.patch(`/api/assets/${a.id}`, { favorite: !a.favorite })).favorite } catch (e) { msg.error(e.message) }
 }
 
-// ---- 大图：list 是它所在的列表，more 用来接着加载
+// ---- 大图：list 是它所在的列表，pager 用来翻到前后页
 export const view = shallowRef(null)
-export const openView = (a, list, more) => { view.value = { list, i: list.indexOf(a), more } }
+export const openView = (a, list, pager) => { view.value = { list, i: list.indexOf(a), pager, from: pager?.before() || 0 } }
 
 // ---- 音频播放
 export const playing = ref(null)

@@ -41,14 +41,17 @@
           <button v-for="c in chips" :key="c.key" :title="`去掉“${c.label}”`" @click="setQuery({ [c.key]: undefined })">{{ c.label }} <ico i="x" :s="12" /></button>
         </div>
 
-        <div v-if="group.q.kind === 'audio' && items.length" class="lines"><voice-line v-for="a in items" :key="a.id" :a="a" :list="items" @open="open" /></div>
-        <rows v-else :items="items" @open="open" />
+        <div v-if="group.q.kind === 'audio' && items.length" class="lines" :class="{ old: loading }"><voice-line v-for="a in items" :key="a.id" :a="a" :list="items" @open="open" /></div>
+        <rows v-else :class="{ old: loading }" :items="items" @open="open" />
         <div v-if="!loading && !items.length" class="none">
           <p>{{ error || '没有符合条件的素材' }}</p>
-          <button v-if="error" class="btn" @click="reload">再试一次</button>
+          <button v-if="error" class="btn" @click="reload()">再试一次</button>
           <router-link v-else-if="chips.length && group.id !== 'all' && groups[0].id === 'all'" class="btn" :to="link(groups[0])">在全部{{ KIND_NAMES[group.q.kind] }}里找</router-link>
         </div>
-        <div ref="sentinel" class="sentinel"><n-spin v-if="loading" size="small" /></div>
+        <div class="pages">
+          <n-spin v-if="loading && !items.length" size="small" />
+          <n-pagination v-else-if="pages > 1" :page="page" :page-count="pages" :theme-overrides="PAGER" show-quick-jumper @update:page="(n) => router.push(atPage(n))" />
+        </div>
       </div>
       <div v-else-if="!building" class="none">
         <p v-if="error">{{ error }}</p>
@@ -63,7 +66,7 @@
 <script setup>
 import { computed, inject, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { NSpin } from 'naive-ui'
+import { NPagination, NSpin } from 'naive-ui'
 import { api, fileUrl, IMAGE_CATEGORIES, IMAGE_TOPICS, num } from '../api'
 import { merge, msg, openView, pickMany, portraits, roleOf, roles, sort, tags, touched, view } from '../store'
 import { sections } from '../topics'
@@ -74,6 +77,10 @@ import VoiceLine from '../components/VoiceLine.vue'
 
 defineOptions({ name: 'Browse' })
 const PAGE = 100
+const PAGER = {
+  itemSizeMedium: '36px', itemBorderRadius: '18px', itemPaddingMedium: '0 8px', itemBorder: '0', itemBorderActive: '0', itemBorderDisabled: '0', itemColorDisabled: 'transparent', buttonBorder: '0', buttonBorderHover: '0', buttonBorderPressed: '0',
+  itemColorHover: '#d8d8d8', itemColorActive: '#111', itemColorActiveHover: '#111', itemTextColorActive: '#d8fa00', itemTextColorHover: '#111', itemTextColorPressed: '#111',
+}
 const KIND_NAMES = { image: '图片', audio: '音频', video: '视频' }
 const route = useRoute()
 const router = useRouter()
@@ -90,7 +97,7 @@ const near = (d) => roles.value[(roles.value.indexOf(who.value) + d + roles.valu
 const link = (g, t) => ({
   name: role.value ? 'role' : 'kind',
   params: { ...(role.value ? { role: role.value } : { kind: g.q.kind }), group: g.id, topic: t || '' },
-  query: { ...route.query, folder: undefined },
+  query: { ...route.query, folder: undefined, page: undefined },
 })
 const order = computed(() => (group.value?.secs.length ? ['', ...group.value.secs.flatMap((s) => s.subs.map((t) => t.id))] : []))
 const turn = (d) => router.push(link(group.value, order.value[(Math.max(0, order.value.indexOf(topic.value)) + d + order.value.length) % order.value.length]))
@@ -131,6 +138,8 @@ async function build(kind, id) {
 let active = false
 let built = '' // 分类是按什么算出来的
 let shown = '' // 列表里是哪些条件的结果
+let shownPage = 0
+let pending // 正在加载的那一页
 let ticket = 0
 async function apply() {
   const { kind = '', role: id = '', group: g, topic: t = '' } = route.params
@@ -161,9 +170,12 @@ async function apply() {
   topic.value = group.value?.id === g ? t : ''
   if (!group.value) return
   const now = JSON.stringify([query(), sort.value])
-  if (now === shown) return
+  if (now === shown && page.value === shownPage) return pending
+  const turned = now === shown
   shown = now
-  await reload()
+  shownPage = page.value
+  pending = reload(turned)
+  await pending
 }
 function query() {
   const { q, folder, tag, fav, new: added, updated, removed } = route.query
@@ -172,7 +184,7 @@ function query() {
     q, folder, tag, fav, new_in: added, updated_in: updated, removed, merge: group.value.q.kind === 'image' && merge.value,
   }
 }
-const setQuery = (change) => router.push({ query: { ...route.query, ...change } })
+const setQuery = (change) => router.push({ query: { ...route.query, page: undefined, ...change } })
 const chips = computed(() => {
   const q = route.query
   return [
@@ -180,6 +192,8 @@ const chips = computed(() => {
     ['new', q.new && `${q.new} 新增`], ['updated', q.updated && `${q.updated} 有改动`], ['removed', q.removed && '已移除的'], ['folder', q.folder],
   ].filter((c) => c[1]).map(([key, label]) => ({ key, label }))
 })
+// 换了排序或合并方式，从第一页看起
+watch([merge, sort], () => { if (active && route.query.page) router.replace(atPage(1)) })
 watch(() => [route.fullPath, merge.value, sort.value], apply)
 
 // ---- 列表
@@ -188,39 +202,33 @@ const total = ref(0)
 const loading = ref(false)
 const error = ref('')
 const pickingAll = ref(false)
+const page = computed(() => Math.max(1, Math.floor(Number(route.query.page)) || 1))
+const pages = computed(() => Math.ceil(total.value / PAGE))
+const atPage = (n) => ({ query: { ...route.query, page: n > 1 ? n : undefined } })
+const load = () => api.get('/api/assets', { ...query(), sort: sort.value, offset: (page.value - 1) * PAGE, limit: PAGE })
 let token = 0
-async function reload() {
-  token++
-  items.value = []
-  total.value = 0
-  loading.value = false
+// 从列表开头看起；往下翻过之后，分类留在上面不露出来
+const toStart = () => nextTick(() => { if (box.value) box.value.scrollTop = Math.min(box.value.scrollTop, panel.value.offsetHeight) })
+async function reload(turned) {
+  const mine = ++token
   error.value = ''
-  nextTick(() => {
-    // 往下翻过之后换子分类，从新内容的开头看起
-    if (box.value) box.value.scrollTop = Math.min(box.value.scrollTop, panel.value.offsetHeight)
-  })
-  await loadMore()
-}
-async function loadMore() {
-  if (loading.value || error.value || !group.value || (items.value.length && items.value.length >= total.value)) return
-  const mine = token
   loading.value = true
+  // 翻页时先留着上一页，免得闪一下
+  if (!turned) { items.value = []; total.value = 0; toStart() }
   try {
-    const r = await api.get('/api/assets', { ...query(), sort: sort.value, offset: items.value.length, limit: PAGE })
+    const r = await load()
     if (mine !== token) return
-    items.value.push(...r.items)
-    total.value = r.items.length ? r.total : items.value.length
+    items.value = r.items
+    total.value = r.total
+    if (turned) toStart()
+    if (page.value > Math.max(1, pages.value)) router.replace(atPage(pages.value)) // 条数变少了，这一页已经没有了
   } catch (e) {
     if (mine !== token) return
+    items.value = []
     error.value = '加载失败：' + e.message
-    if (items.value.length) msg.error(error.value)
   } finally {
     if (mine === token) loading.value = false
   }
-  await nextTick()
-  // 页面还没铺满就继续加载
-  if (mine === token && items.value.length < total.value && sentinel.value && box.value?.clientHeight
-    && sentinel.value.getBoundingClientRect().top < box.value.getBoundingClientRect().bottom + 600) loadMore()
 }
 async function pickAll() {
   pickingAll.value = true
@@ -228,7 +236,7 @@ async function pickAll() {
     const known = new Map(items.value.map((a) => [a.id, a]))
     const { kind, category } = group.value.q
     const ids = await api.get('/api/assets/ids', query())
-    // 还没加载出来的先记个编号
+    // 其他页的先记个编号
     pickMany(ids.map((id) => known.get(id) || { id, kind, category, name: String(id) }))
   } catch (e) {
     msg.error(e.message)
@@ -236,44 +244,45 @@ async function pickAll() {
     pickingAll.value = false
   }
 }
-const open = (a) => openView(a, items.value, loadMore)
+// 灯箱看到头时接着翻页
+const open = (a) => openView(a, items.value, {
+  before: () => (page.value - 1) * PAGE,
+  can: (d) => page.value + d >= 1 && page.value + d <= pages.value,
+  async turn(d) {
+    await router.replace(atPage(page.value + d))
+    await apply()
+    return items.value
+  },
+})
 
-// 批量改过收藏或标签：只更新已加载的条目，不打乱滚动位置
+// 批量改过收藏或标签：只更新这一页的条目，不打乱滚动位置
 watch(touched, async () => {
   if (!group.value) return
   const mine = token
-  for (let offset = 0; offset < items.value.length; offset += 500) {
-    const r = await api.get('/api/assets', { ...query(), sort: sort.value, offset, limit: 500 }).catch(() => null)
-    if (!r || mine !== token) return
-    const fresh = new Map(r.items.map((x) => [x.id, x]))
-    for (const a of items.value) {
-      const b = fresh.get(a.id)
-      if (b) Object.assign(a, { tags: b.tags, favorite: b.favorite })
-    }
+  const r = await load().catch(() => null)
+  if (!r || mine !== token) return
+  const fresh = new Map(r.items.map((x) => [x.id, x]))
+  for (const a of items.value) {
+    const b = fresh.get(a.id)
+    if (b) Object.assign(a, { tags: b.tags, favorite: b.favorite })
   }
 })
 
 // ---- 滚动
 const box = ref(null)
 const panel = ref(null)
-const sentinel = ref(null)
 const stuck = ref(false)
 const filtering = ref(false)
 function onScroll() { stuck.value = box.value.scrollTop > 0 && box.value.scrollTop >= panel.value.offsetHeight }
-let observer
-watch(sentinel, (el, old) => {
-  if (old) observer?.unobserve(old)
-  if (el) observer?.observe(el)
-}, { flush: 'post' })
 
 // 切到其他页面再回来时，保留滚动位置
 let top = 0
 onBeforeRouteLeave(() => { top = box.value?.scrollTop || 0 })
 onActivated(async () => {
   active = true
-  const before = shown
+  const before = shown, at = shownPage
   await apply()
-  if (before && shown === before && box.value) box.value.scrollTop = top
+  if (before && shown === before && shownPage === at && box.value) box.value.scrollTop = top
 })
 onDeactivated(() => { active = false; filtering.value = false })
 
@@ -283,15 +292,11 @@ function onKey(e) {
   const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
   if (d && order.value.length) { e.preventDefault(); turn(d) }
 }
-onMounted(() => {
-  observer = new IntersectionObserver((x) => { if (x.some((e) => e.isIntersecting)) loadMore() }, { root: box.value, rootMargin: '800px' })
-  if (sentinel.value) observer.observe(sentinel.value)
-  addEventListener('keydown', onKey)
-})
+onMounted(() => addEventListener('keydown', onKey))
 const offJob = inject('onJobFinished')((j) => {
   if (j.kind === 'unpack' || j.kind === 'tools') { built = ''; apply() }
 })
-onUnmounted(() => { observer?.disconnect(); removeEventListener('keydown', onKey); offJob() })
+onUnmounted(() => { removeEventListener('keydown', onKey); offJob() })
 </script>
 
 <style scoped>
@@ -331,7 +336,9 @@ onUnmounted(() => { observer?.disconnect(); removeEventListener('keydown', onKey
 .chips button:hover { background: #444; }
 .lines { padding: 8px; border-radius: 20px; background: #fff; }
 .none .btn { margin-top: 16px; font-size: 14px; text-decoration: none; }
-.sentinel { display: grid; place-items: center; height: 50px; }
+.old { opacity: .4; }
+.pages { display: grid; place-items: center; min-height: 50px; padding-top: 18px; font-weight: 800; }
+.pages .n-pagination { flex-wrap: wrap; justify-content: center; gap: 4px 0; }
 @media (max-width: 1000px) {
   .browse { grid-template: 210px minmax(0, 1fr) / minmax(0, 1fr); }
   .browse.flat { grid-template-rows: minmax(0, 1fr); }

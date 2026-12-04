@@ -49,7 +49,7 @@ const finding = ref(false)
 const lastPath = reactive({})
 watch(() => route.fullPath, () => {
   if (route.params.kind) lastPath[route.params.kind] = route.fullPath
-  view.value = null
+  if (!view.value?.turning) view.value = null // 灯箱自己翻页时不关
   if (route.path === '/unpack' || route.path === '/settings') stopAudio()
 })
 
@@ -83,7 +83,7 @@ onUnmounted(() => { clearInterval(timer); removeEventListener('keydown', onKey) 
 </script>
 
 <style scoped>
-/* 外层的 n-config-provider 没有高度，用 100% 会被内容撑开，列表就会一直加载下去 */
+/* 外层的 n-config-provider 没有高度，用 100% 会被内容撑开，列表就不能单独滚动 */
 .shell { display: flex; flex-direction: column; height: 100vh; }
 .top { position: relative; z-index: 30; flex: none; display: flex; align-items: center; gap: 12px; height: 58px; padding: 0 24px; background: #000; color: #fff; }
 .logo { position: relative; flex: none; width: 92px; height: 58px; }
