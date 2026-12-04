@@ -549,6 +549,7 @@ def test_roles():
         "EventIconBilly_Down": "1081", "SPBilly_Body_Map2_M": "1531", "EventIcon_Ben_Up": "1121", "Bench_01": None,
         "SilverAnby_Body_D": "1381", "EventStateSwitchTrigger_Press": None, "Summer_Body_D": "1491", "ActivitySummer01": None,
         "IconRoleGeneralBell": "belle", "BellTower": None, "IconRoleSelectEmpty": None,
+        "Weapon_S_1191": "1191", "Weapon_S_Common_04": "1551", "Weapon_A_Common_04": None,
     }
     assert {n: role_of(n) for n in cases} == cases
 

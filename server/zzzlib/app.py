@@ -401,7 +401,7 @@ def list_roles(kind: str = "image"):
     general = {"belle": "Bell", "wise": "Wise"}  # 主角没有圆形头像
     return [
         {
-            "id": r.id, "name": r.name, "codes": r.codes, "n": counts[r.id],
+            "id": r.id, "name": r.name, "codes": r.codes, "rank": r.rank, "element": r.element, "job": r.job, "n": counts[r.id],
             "icon": icons.get(f"IconRoleCircle{r.icon:02}.png") or icons.get(f"IconRoleGeneral{general.get(r.id)}.png"),
         }
         for r in ROLES if r.id in counts
