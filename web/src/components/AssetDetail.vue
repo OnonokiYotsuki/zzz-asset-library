@@ -83,6 +83,7 @@
         <n-descriptions-item v-if="a.speaker" label="说话人">{{ a.speaker }}</n-descriptions-item>
         <n-descriptions-item v-if="a.text" label="台词">{{ a.text }}</n-descriptions-item>
         <n-descriptions-item label="名称"><span class="mono brk">{{ a.title || a.name }}</span></n-descriptions-item>
+        <n-descriptions-item v-if="a.title && a.kind !== 'audio'" label="文件名"><span class="mono brk">{{ a.name }}</span></n-descriptions-item>
         <n-descriptions-item label="目录"><span class="mono brk">{{ a.folder || '（根目录）' }}</span></n-descriptions-item>
         <n-descriptions-item v-if="a.category" label="种类">{{ categoryLabel }}</n-descriptions-item>
         <n-descriptions-item v-if="a.kind !== 'audio'" label="尺寸">{{ a.width }} × {{ a.height }}</n-descriptions-item>

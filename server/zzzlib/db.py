@@ -98,7 +98,7 @@ MIGRATIONS = [
     ("assets", "topic", "TEXT"),  # 种类下的小类，如 story/C02a
     ("assets", "group_id", "INTEGER"),  # 同一张图的不同版本共用代表图的 id，单独的图为空
     ("assets", "role", "TEXT"),  # 是哪个角色的图或语音，见 roles.py
-    ("assets", "title", "TEXT"),  # 剧情语音的原文件名，见 voices.py
+    ("assets", "title", "TEXT"),  # 显示用的名字：音擎和驱动盘的中文名（items.py），剧情语音的原文件名（voices.py）
     ("assets", "speaker", "TEXT"),  # 剧情语音的说话人代号
     ("assets", "text", "TEXT"),  # 剧情语音的台词
     ("assets", "frames", "TEXT"),  # 序列帧的格子（JSON），见 media.frame_grid

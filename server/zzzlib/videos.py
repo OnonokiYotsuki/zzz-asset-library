@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 
+from .items import item_name
 from .roles import role_name
 from .rules import Rules
 
@@ -51,10 +52,10 @@ def classify(folder: str, name: str) -> tuple[str, str]:
 def update(db) -> None:
     """给所有视频分类。视频不多，每次打开素材库都算一遍，改了规则不用另外处理。"""
     changes = []
-    for r in db.query("SELECT id, name, folder, category, topic FROM assets WHERE kind='video'"):
-        new = classify(r["folder"], r["name"])
-        if new != (r["category"], r["topic"]):
+    for r in db.query("SELECT id, name, folder, category, topic, title FROM assets WHERE kind='video'"):
+        new = (*classify(r["folder"], r["name"]), item_name(PurePosixPath(r["name"]).stem))
+        if new != (r["category"], r["topic"], r["title"]):
             changes.append((*new, r["id"]))
     if changes:
         with db.write() as c:
-            c.executemany("UPDATE assets SET category=?, topic=? WHERE id=?", changes)
+            c.executemany("UPDATE assets SET category=?, topic=?, title=? WHERE id=?", changes)

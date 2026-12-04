@@ -221,7 +221,7 @@ def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category=""
     if q:
         for word in q.split():
             like = f"%{word}%"
-            cols = ["name", "folder", "note"] + (["title", "text"] if kind == "audio" else [])
+            cols = ["name", "folder", "note", "title"] + (["text"] if kind == "audio" else [])
             where.append("(" + " OR ".join(f"{c} LIKE ?" for c in cols) + ")")
             params += [like] * len(cols)
     if folder:

@@ -449,6 +449,20 @@ def test_topic_rules():
     assert {k: topic_of(k[1], k[0]) for k in cases} == cases
 
 
+def test_item_names():
+    from zzzlib.category import _size_word, topic_of
+    from zzzlib.items import item_name
+
+    for name, want in {
+        "Weapon_S_1021": "钢铁肉垫", "Weapon_S_1021_GaCha": "钢铁肉垫", "Weapon_B_Common_01Big": "「月相」-望", "Weapon_S_9999": None,
+        "ItemSuitFreedomBluesBig_S": "自由蓝调", "SuitFreedomBlues": "自由蓝调", "ItemSuitBranch&BladeSong_A": "折枝剑歌", "SuitBg": None,
+    }.items():
+        assert item_name(name) == want, name
+    assert topic_of("ItemSuitSoulRockSmall_B.png") == topic_of("SuitSoulRock.png") == "weapon/驱动盘"
+    assert topic_of("SuitPosition01.png") == "misc"
+    assert {_size_word.sub("", f"ItemSuitSoulRock{s}_B") for s in ("Big", "", "Small")} == {"ItemSuitSoulRock_B"}
+
+
 def test_video_rules():
     from zzzlib import videos
 

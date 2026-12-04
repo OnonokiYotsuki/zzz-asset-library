@@ -153,7 +153,7 @@
               <span v-if="selectMode || selected.size" class="check">{{ selected.has(a.id) ? '✓' : '' }}</span>
             </div>
             <div class="meta">
-              <div class="name ellipsis" :title="a.name">{{ a.note || a.name }}</div>
+              <div class="name ellipsis" :title="a.name">{{ a.note || a.title || a.name }}</div>
               <div class="sub dim">
                 {{ a.width }}×{{ a.height }}
                 <i v-for="t in a.tags" :key="t.id" class="dot" :style="{ background: t.color }" :title="t.name"></i>
@@ -202,7 +202,8 @@
             <span class="aname ellipsis">
               <span v-if="a.favorite" class="star">★</span>
               <b v-if="a.note">{{ a.note }}</b>
-              <span :class="{ dim: a.note }">{{ a.name }}</span>
+              <span v-if="a.title" :class="{ dim: a.note }">{{ a.title }}</span>
+              <span :class="{ dim: a.note || a.title }">{{ a.name }}</span>
             </span>
             <span class="afolder dim ellipsis">{{ a.folder }}</span>
             <span class="atags">
