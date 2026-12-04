@@ -49,27 +49,33 @@ body { overflow: hidden; background: #efefef; }
 .s-name { position: absolute; left: 28px; top: 60px; right: 20px; z-index: 2; }
 .s-name h1 { font-size: 46px; } .s-name p { font-weight: 900; font-size: 16px; }
 .s-nav { position: absolute; left: 24px; right: 24px; bottom: 22px; display: flex; justify-content: space-between; z-index: 2; }
-.shelves { overflow-y: auto; padding: 22px 30px 130px; scroll-behavior: smooth; }
-.jump { position: sticky; top: -22px; z-index: 12; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: -22px -30px 10px; padding: 12px 30px; background: #fff; border-bottom: 3px solid #111; }
-.jump button { flex: none; height: 32px; padding: 0 13px; border-radius: 16px; font-weight: 800; white-space: nowrap; } .jump button:hover { background: #e6e6e6; }
-.shelf { padding: 14px 0 18px; scroll-margin-top: 40px; }
-.shelf header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-.shelf h2 { font-size: 24px; } .shelf header b { font: 24px/1 var(--num); color: #8a8a8a; }
-.shelf header div { margin-left: auto; display: flex; gap: 8px; }
-.plain { height: 32px; padding: 0 14px; border-radius: 16px; font-weight: 800; box-shadow: inset 0 0 0 2px #111; white-space: nowrap; } .plain:hover { background: #111; color: #fff; }
-.flow { display: flex; flex-wrap: wrap; gap: 10px; }
-.flow::after { content: ""; flex: 9999 1 0; }
-.flow .tile { flex: var(--r) 1 calc(var(--r) * 150px); max-width: calc(var(--r) * 215px); }
-.flow .t-main { aspect-ratio: var(--r); border-radius: 14px; } .flow .t-n { bottom: 34px; }
-.flow figcaption { padding: 5px 3px 0; font-size: 13px; } .flow figcaption span { display: none; }
+.shelves { position: relative; overflow-y: auto; overflow-anchor: none; background: var(--paper); }
+/* 分类全部排开，不横向滚动 */
+.groups { display: flex; flex-wrap: wrap; gap: 4px; padding: 14px 30px; background: var(--lime); }
+.groups button { flex: none; height: 36px; padding: 0 15px; border-radius: 18px; font-size: 15px; font-weight: 900; white-space: nowrap; } .groups button:hover { background: rgb(0 0 0 / .12); }
+.groups button[aria-current=true] { background: #111; color: #fff; }
+.subs { display: flex; flex-wrap: wrap; gap: 8px 26px; padding: 14px 30px; background: #fff; }
+.sec { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.sec h3 { font-size: 14px; color: #6b6b6b; margin-right: 5px; white-space: nowrap; }
+.subs button { flex: none; height: 30px; min-width: 32px; padding: 0 11px; border-radius: 15px; font-weight: 800; white-space: nowrap; } .subs button:hover { background: #e3e3e3; }
+.subs button[aria-current=true] { background: #111; color: var(--lime); }
+.body { position: relative; min-height: 100%; padding: 0 30px 120px; }
+.bar { position: sticky; top: -1px; z-index: 12; display: flex; align-items: center; gap: 12px; height: 62px; margin: 0 -30px 6px; padding: 0 30px; background: var(--paper); }
+.bar.stuck { box-shadow: 0 3px 0 #111; }
+.page.flat .bar.stuck { padding-left: 130px; }
+.bar h2 { font-size: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .bar > b { font: 24px/1 var(--num); color: #767676; }
+.bar div { flex: none; margin-left: auto; display: flex; gap: 8px; }
+.plain { height: 34px; padding: 0 14px; border-radius: 17px; font-weight: 800; box-shadow: inset 0 0 0 2px #111; white-space: nowrap; } .plain:hover { background: #111; color: #fff; }
+.row { display: flex; gap: 10px; margin-bottom: 10px; }
+.row .tile { flex: none; } .row .t-main { height: var(--h); border-radius: 14px; } .row .t-n { bottom: 34px; }
+.row figcaption { padding: 5px 3px 0; font-size: 13px; } .row figcaption span { display: none; }
 .tile:hover .t-main { box-shadow: 0 0 0 3px #111; }
 .tile.on .t-main { box-shadow: 0 0 0 4px var(--lime), 0 0 0 6px #111; }
+.next { position: absolute; bottom: 0; width: 1px; height: 1400px; max-height: 100%; pointer-events: none; }
 .lines { background: #fff; border-radius: 20px; padding: 8px; } .line:hover { background: #f1f1f1; } .line.on { background: #f3ffa3; }
-.wait { height: 150px; }
 .none { padding: 80px 0; text-align: center; font-size: 18px; font-weight: 800; }
 
-/* 其他分类没有角色图，用大字 */
-.page.flat { grid-template-columns: minmax(0, 1fr); } .page.flat .shelves { padding-inline: 48px; } .page.flat .jump { margin-inline: -48px; padding-inline: 130px 48px; }
+.page.flat { grid-template-columns: minmax(0, 1fr); } .page.flat .groups { padding-left: 130px; }
 
 /* 快速查找 */
 .veil { position: fixed; inset: 0; z-index: 70; background: rgb(0 0 0 / .72); display: grid; justify-items: center; align-items: start; padding: 9vh 16px 16px; }
@@ -83,11 +89,13 @@ body { overflow: hidden; background: #efefef; }
 .hit .im { flex: none; width: 46px; height: 46px; border-radius: 10px; overflow: hidden; display: grid; place-items: center; background: #ddd; color: #111; } .hit img { width: 100%; height: 100%; object-fit: contain; }
 .hit span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; } .hit small { opacity: .6; white-space: nowrap; }
 
-.tray { position: fixed; right: 26px; bottom: 22px; z-index: 40; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 24px; border-radius: 34px; background: #000; color: #fff; box-shadow: 0 0 0 3px #000, 0 0 0 5px #8d8d8d; white-space: nowrap; }
+.tray { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 24px; border-radius: 34px; background: #000; color: #fff; box-shadow: 0 0 0 3px #000, 0 0 0 5px #8d8d8d; white-space: nowrap; }
 .tray > b { font: 34px/1 var(--num); color: var(--lime); }
+.pics { display: flex; } .pics > * { flex: none; width: 44px; height: 44px; border-radius: 12px; border: 2px solid #000; margin-left: -14px; background: #555; } .pics > :first-child { margin-left: 0; }
+.pics img { object-fit: cover; } .pics span { display: grid; place-items: center; color: var(--lime); }
 @media (max-width: 1000px) {
   .wall { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .w-side { padding: 14px 16px 12px 120px; background: var(--lime); } .w-side > .cut, .w-side .no, .w-side h1, .w-side h2 { display: none; } .opts { margin-top: 6px; } .people { padding: 20px 26px; }
-  .page { grid-template-columns: minmax(0, 1fr); grid-template-rows: 210px minmax(0, 1fr); } .page.flat { grid-template-rows: minmax(0, 1fr); } .stage .art { left: 40%; width: 60%; top: 0; height: 420px; } .s-nav { right: auto; gap: 10px; } .stage { background: var(--lime); } .stage > .cut { display: none; } .s-name { left: 124px; top: 22px; } .shelves { padding-inline: 16px; } .jump { margin-inline: -16px; padding-inline: 16px; } .seek { flex: none; width: 46px; } .seek span, .seek kbd { display: none; }
+  .page { grid-template-columns: minmax(0, 1fr); grid-template-rows: 210px minmax(0, 1fr); } .page.flat { grid-template-rows: minmax(0, 1fr); } .stage .art { left: 40%; width: 60%; top: 0; height: 420px; } .s-nav { right: auto; gap: 10px; } .stage { background: var(--lime); } .stage > .cut { display: none; } .s-name { left: 124px; top: 22px; } .top { padding-inline: 16px; } .groups, .subs { padding: 10px 16px; } .page.flat .groups { padding-left: 116px; } .groups button { height: 32px; padding: 0 11px; font-size: 14px; } .subs { gap: 6px 18px; } .subs button { height: 28px; min-width: 28px; padding: 0 8px; } .body { padding-inline: 16px; } .bar { margin-inline: -16px; padding-inline: 16px; } .seek { flex: none; width: 46px; } .seek span, .seek kbd { display: none; }
 }
 </style>
 </head>
@@ -122,16 +130,26 @@ body { overflow: hidden; background: #efefef; }
       <img v-if="S.portraits[who.id]" class="art" :key="who.id" :src="full(S.portraits[who.id].id)" alt="">
       <div class="s-nav"><button class="btn" @click="near(-1)"><ico i="left" :s="16"></ico> {{ peer(-1).name }}</button><button class="btn" @click="near(1)">{{ peer(1).name }} <ico i="right" :s="16"></ico></button></div>
     </section>
-    <section class="shelves" ref="box" :key="tab + who?.id">
-      <nav class="jump"><button v-for="(s, i) in shelves" :key="s.key" @click="jump(i)">{{ s.name }}</button></nav>
-      <p v-if="!busy && !shelves.length" class="none">这里还没有素材</p>
-      <article v-for="s in shelves" :key="s.key" class="shelf" v-more="() => fill(s)" :data-n="s.items.length">
-        <header><h2>{{ s.name }}</h2><b>{{ n(s.total) }}</b>
-          <div><button v-if="s.items.length < s.total" class="plain" @click="fill(s, true)">再显示 {{ Math.min(60, s.total - s.items.length) }} 个</button><button class="plain" @click="pickShelf(s)">全选</button></div></header>
-        <div v-if="!s.items.length" class="wait"></div>
-        <div v-else-if="s.q.kind === 'audio'" class="lines"><voice-line v-for="a in s.items" :key="a.id" :a="a" :list="s.items"></voice-line></div>
-        <div v-else class="flow"><tile v-for="a in s.items" :key="a.id" :a="a" :list="s.items" @open="open(s.items, a)"></tile></div>
-      </article>
+    <section class="shelves" ref="box" :key="tab + who?.id" @scroll.passive="scrolled">
+      <div ref="panel">
+        <nav class="groups" aria-label="分类"><button v-for="g in groups" :key="g.id" :aria-current="g === group" @click="show(g)">{{ g.name }}</button></nav>
+        <nav v-if="group?.secs.length" class="subs" aria-label="子分类">
+          <div class="sec"><button :aria-current="!sub" @click="show(group)">全部</button></div>
+          <div v-for="(c, i) in group.secs" :key="i" class="sec"><h3 v-if="c.name">{{ c.name }}</h3><button v-if="c.all" :aria-current="sub === c.all.id" @click="show(group, c.all.id)">全部</button>
+            <button v-for="x in c.subs" :key="x.id" :aria-current="sub === x.id" :title="x.name + '，' + n(x.count) + ' 个'" @click="show(group, x.id)">{{ x.label }}</button></div>
+        </nav>
+      </div>
+      <div v-if="group" class="body">
+        <header class="bar" :class="{ stuck }"><h2>{{ heading }}</h2><b>{{ n(list.total) }}</b>
+          <div><button v-if="stuck" class="plain" @click="box.scrollTop = 0">选分类</button>
+            <template v-if="group.secs.length"><button class="plain" title="上一个子分类（←）" aria-label="上一个子分类" @click="turnTo(-1)"><ico i="left" :s="16"></ico></button><button class="plain" title="下一个子分类（→）" aria-label="下一个子分类" @click="turnTo(1)"><ico i="right" :s="16"></ico></button></template>
+            <button class="plain" :disabled="!list.total" @click="pickList">全选</button></div></header>
+        <p v-if="list.error" class="none">{{ list.error }}</p>
+        <div v-if="list.q.kind === 'audio'" class="lines"><voice-line v-for="a in list.items" :key="a.id" :a="a" :list="list.items"></voice-line></div>
+        <rows v-else :items="list.items"></rows>
+        <div class="next" v-more="fill" :data-n="list.items.length"></div>
+      </div>
+      <p v-else-if="!busy" class="none">{{ S.error || '这里还没有素材' }}</p>
     </section>
   </main>
 
@@ -148,72 +166,154 @@ body { overflow: hidden; background: #efefef; }
     </div>
   </div>
 
-  <div class="tray" v-if="picked.size"><b>{{ n(picked.size) }}</b><button class="btn" @click="clearPicked">清空</button><button class="btn lime" @click="exportPicked"><ico i="down" :s="16"></ico> 导出</button></div>
+  <div class="tray" v-if="picked.size"><b>{{ n(picked.size) }}</b><div class="pics"><template v-for="a in last" :key="a.id"><img v-if="a.kind === 'image'" :src="thumb(a)" alt=""><span v-else><ico :i="a.kind"></ico></span></template></div><button class="btn" @click="clearPicked">清空</button><button class="btn lime" @click="exportPicked"><ico i="down" :s="16"></ico> 导出</button></div>
   <extras></extras>
 </div>
 <script src="lib/vue.global.prod.js"></script>
 <script src="lib/core.js"></script>
 <script>
-// 按“想找什么”分，不按文件类型分
-const TABS = [
-  { id: 'cast', name: '角色' }, { id: 'story', name: '剧情', image: ['story', 'dialog'] }, { id: 'scene', name: '场景', image: ['scene', 'interknot'] },
-  { id: 'enemy', name: '敌人和邦布', image: ['monster', 'bangboo'] }, { id: 'gear', name: '音擎和驱动盘', image: ['weapon'] }, { id: 'stuff', name: '收藏品', image: ['collect'] },
-  { id: 'video', name: '视频' }, { id: 'sound', name: '音频' },
-]
+const { shallowRef } = Vue
+const TABS = [{ id: 'cast', name: '角色' }, { id: 'image', name: '图片' }, { id: 'video', name: '视频' }, { id: 'audio', name: '音频' }]
+
+// 每一行刚好铺满宽度，最后一行不拉大
+const Rows = {
+  props: ['items'],
+  template: `<div ref="el"><div v-for="r in rows" :key="r.tiles[0].id" class="row"><tile v-for="a in r.tiles" :key="a.id" :a="a" :list="items" :style="{ width: shape(a) * r.h + 'px', '--h': r.h + 'px' }" @open="open(items, a)"></tile></div></div>`,
+  setup(p) {
+    const el = ref(), w = ref(0), GAP = 10
+    const shape = (a) => Math.min(11, Math.max(0.62, (a.width || 16) / (a.height || 9)))
+    let ro
+    onMounted(() => { ro = new ResizeObserver(() => { w.value = el.value.clientWidth }); ro.observe(el.value) })
+    onUnmounted(() => ro.disconnect())
+    const rows = computed(() => {
+      if (!w.value) return []
+      const want = w.value < 700 ? 130 : 170, out = []
+      let tiles = [], sum = 0, wide = []
+      const end = (h) => { if (tiles.length) out.push({ tiles, h }); for (const a of wide) out.push({ tiles: [a], h: Math.min(want, fit(shape(a), 1)) }); tiles = []; wide = []; sum = 0 }
+      const fit = (s, k) => (w.value - 0.5 - GAP * (k - 1)) / s
+      for (const a of p.items) {
+        const r = shape(a)
+        // 长条图单独占一行，排在当前这行后面，免得把同行的图压得很小
+        if (r > 5) { wide.push(a); if (!tiles.length) end(); continue }
+        // 加进来会太矮，就在这里换行
+        if (tiles.length && fit(sum, tiles.length) < want * 1.5 && fit(sum + r, tiles.length + 1) < want * 0.8) end(fit(sum, tiles.length))
+        tiles.push(a); sum += r
+        if (fit(sum, tiles.length) <= want) end(fit(sum, tiles.length))
+      }
+      end(tiles.length && Math.min(want, fit(sum, tiles.length)))
+      return out
+    })
+    return { el, rows, shape }
+  },
+}
+
+// 子分类：C01、Chapter 1 这种按前缀分组，组里只留数字
+const pretty = (t) => t.replace(/^(S\d)?Chapter(?=\d)/, (_, a) => `${a ? a + ' ' : ''}Chapter `)
+const bySize = (a, b) => a.name.localeCompare(b.name, 'zh', { numeric: true })
+const family = (t) => (/^C\d/.test(t) ? 'C' : /^O(VA)?\d/.test(t) ? 'O' : /^(S\d)?Chapter\d/.test(t) ? pretty(t).replace(/ ?\d+$/, '') : '')
+function sections(topics) {
+  const heads = {}
+  for (const [t, count] of topics) {
+    const h = t.split('/')[0], tail = t.slice(h.length + 1)
+    ;(heads[h] ??= []).push({ id: t, tail, count, name: pretty(tail || topicName(h)) })
+  }
+  const list = Object.entries(heads), out = []
+  const add = (name, subs, all) => {
+    const num = subs.every((x) => /^(S\d)?Chapter/.test(x.tail))
+    // 编号的按数字排，其他的保持原来的顺序
+    if (subs.every((x) => /\d/.test(x.tail))) subs.sort(bySize)
+    out.push({ name, all, subs: subs.map((x) => ({ ...x, label: num ? x.tail.replace(/^(S\d)?Chapter/, '') : x.name })) })
+  }
+  const single = list.filter(([, v]) => v.length === 1 && !v[0].tail).flatMap(([, v]) => v)
+  if (single.length) add('', single)
+  for (const [h, v] of list) {
+    const subs = v.filter((x) => x.tail)
+    if (!subs.length) continue
+    if (list.length > 1) { add(topicName(h), subs, subs.length > 1 && { id: h, name: topicName(h) }); continue }
+    const fam = {}
+    for (const x of subs) (fam[family(x.tail)] ??= []).push(x)
+    // C01、O00 自己带字母，不用再写组名
+    for (const [f, x] of Object.entries(fam).sort((a, b) => !a[0] - !b[0])) add(f.length > 1 ? f : '', x)
+  }
+  return out.reduce((k, c) => k + c.subs.length, 0) > 1 ? out : []
+}
 
 boot({
+  components: { Rows },
   setup() {
-    const tab = ref('cast'), id = ref(''), element = ref(''), job = ref(''), shelves = ref([]), busy = ref(false), box = ref()
+    const tab = ref('cast'), id = ref(''), element = ref(''), job = ref(''), busy = ref(false), box = ref(), panel = ref(), stuck = ref(false)
+    const groups = shallowRef([]), group = shallowRef(null), sub = ref(''), list = ref({ q: {}, items: [], total: 0 })
     const who = computed(() => (tab.value === 'cast' && id.value ? roleOf(id.value) : null))
     const uniq = (k) => [...new Set(S.roles.map((r) => r[k]).filter(Boolean))]
     const elements = computed(() => uniq('element')), jobs = computed(() => uniq('job'))
     const people = computed(() => [...S.roles].reverse().filter((r) => (!element.value || r.element === element.value) && (!job.value || r.job === job.value)))
     const busts = ref({})
     get('/api/assets', { topic: 'role/半身像', limit: 300 }).then((d) => { for (const a of d.items) if (a.role && /^IconRoleSelect\d+\.png$/.test(a.name)) busts.value[a.role] ??= a.id }).catch(() => {})
-    const go = (t, r = '') => { location.hash = r ? `${t}/${r}` : t }
-    const route = () => { const [t, r] = location.hash.slice(1).split('/'); tab.value = TABS.some((x) => x.id === t) ? t : 'cast'; id.value = r || ''; build() }
+    const go = (...to) => { location.hash = to.filter(Boolean).map(encodeURIComponent).join('/') }
+    const show = (g, t) => (who.value ? go('cast', id.value, g.id, t) : go(tab.value, g.id, t))
     const peer = (d) => { const l = people.value.includes(who.value) ? people.value : [...S.roles].reverse(); return l[(l.indexOf(who.value) + d + l.length) % l.length] }
     const near = (d) => go('cast', peer(d).id)
 
-    const shelf = (name, total, q) => ({ key: name + JSON.stringify(q), name, total, q, items: [], busy: false })
-    let turn = 0
-    async function build() {
-      const mine = ++turn, out = [], t = TABS.find((x) => x.id === tab.value)
-      shelves.value = []
-      if (t.id === 'cast' && !id.value) return
-      busy.value = true
-      const stats = (kind) => get('/api/stats', { kind, merge: kind === 'image', role: id.value }).catch(() => ({ categories: {}, topics: {} }))
-      if (t.id === 'cast') {
-        const [im, au] = await Promise.all([stats('image'), stats('audio')])
-        // 后端会把立绘、影画、头像排在前面
-        if (im.categories.ui) out.push(shelf('立绘和头像', im.categories.ui, { kind: 'image', category: 'ui', role: id.value }))
-        for (const [c, v] of Object.entries(au.categories)) out.push(shelf('语音 ' + c, v, { kind: 'audio', category: c, role: id.value }))
-        for (const c of Object.keys(CATS).slice(1)) if (im.categories[c]) out.push(shelf(CATS[c], im.categories[c], { kind: 'image', category: c, role: id.value }))
-      } else if (t.image) {
-        const ui = (await stats('image')).topics.ui || {}
-        for (const g of t.image) for (const [k, v] of Object.entries(ui)) if (k.split('/')[0] === g && v > 0) out.push(shelf(k === g ? topicName(g) : `${t.image.length > 1 && g !== 'story' ? topicName(g) + ' ' : ''}${k.slice(g.length + 1)}`, v, { kind: 'image', category: 'ui', topic: k }))
-      } else {
-        const kind = t.id === 'video' ? 'video' : 'audio'
-        for (const [c, v] of Object.entries((await stats(kind)).categories)) out.push(shelf(c, v, { kind, category: c }))
+    let turn = 0, built = ''
+    async function route() {
+      const [t, ...rest] = location.hash.slice(1).split('/').map(decodeURIComponent)
+      tab.value = TABS.some((x) => x.id === t) ? t : 'cast'
+      id.value = tab.value === 'cast' ? rest.shift() || '' : ''
+      const [g, s] = rest, mine = ++turn, key = tab.value + id.value
+      if (tab.value === 'cast' && !id.value) { built = ''; return }
+      if (built !== key) {
+        busy.value = true; groups.value = []; group.value = null; stuck.value = false
+        const made = await build().catch((e) => { S.error = e.message; return [] })
+        if (mine !== turn) return
+        groups.value = made; built = made.length ? key : ''; busy.value = false
       }
-      if (mine !== turn) return
-      shelves.value = out
-      busy.value = false
+      group.value = groups.value.find((x) => x.id === g) || groups.value[0] || null
+      sub.value = group.value && s ? s : ''
+      if (!group.value) return
+      list.value = { q: { ...group.value.q, ...(sub.value && { topic: sub.value }) }, items: [], total: 0, busy: false, error: '' }
+      fill()
+      // 往下翻过之后换子分类，从新内容的开头看起
+      nextTick(() => { if (box.value) box.value.scrollTop = Math.min(box.value.scrollTop, panel.value.offsetHeight) })
     }
-    async function fill(s, again) {
-      if (s.busy || (s.items.length && !again)) return
-      s.busy = true
-      const limit = again ? 60 : s.q.kind === 'audio' ? 6 : 14
-      const d = await get('/api/assets', { ...s.q, merge: s.q.kind === 'image', offset: s.items.length, limit }).catch(() => null)
-      if (d) { s.items.push(...d.items); s.total = d.total }
-      s.busy = false
+    async function build() {
+      const stats = (kind) => get('/api/stats', { kind, merge: kind === 'image', role: id.value })
+      const make = (s, kind, c, name) => ({ id: c, name, q: { kind, category: c, role: id.value }, secs: sections(Object.entries(s.topics[c] || {}).filter((x) => x[1] > 0)) })
+      const rest = (s) => Object.keys(CATS).slice(1).filter((c) => s.categories[c]).map((c) => make(s, 'image', c, CATS[c]))
+      if (tab.value === 'cast') {
+        const [im, au] = await Promise.all([stats('image'), stats('audio')])
+        return [...(im.categories.ui ? [make(im, 'image', 'ui', '立绘和头像')] : []), ...Object.keys(au.categories).map((c) => make(au, 'audio', c, c)), ...rest(im)]
+      }
+      const s = await stats(tab.value)
+      if (tab.value !== 'image') return Object.keys(s.categories).map((c) => make(s, tab.value, c, c))
+      const ui = Object.entries(s.topics.ui || {}).filter((x) => x[1] > 0)
+      return [...Object.keys(GROUPS).map((g) => {
+        const mine = ui.filter(([t]) => t.split('/')[0] === g)
+        return mine.length && { id: g, name: GROUPS[g], q: { kind: 'image', category: 'ui', topic: g }, secs: sections(mine) }
+      }).filter(Boolean), ...rest(s)]
     }
-    async function pickShelf(s) {
-      const known = new Map(s.items.map((a) => [a.id, a]))
-      const ids = await get('/api/assets/ids', { ...s.q, merge: s.q.kind === 'image' })
-      pickMany(ids.map((i) => known.get(i) || { id: i, kind: s.q.kind, name: String(i) }))
+    async function fill() {
+      const l = list.value
+      if (l.busy || l.error || (l.items.length && l.items.length >= l.total)) return
+      l.busy = true
+      try {
+        const d = await get('/api/assets', { ...l.q, merge: l.q.kind === 'image', offset: l.items.length, limit: 60 })
+        l.items.push(...d.items); l.total = d.total
+      } catch (e) { l.error = e.message }
+      l.busy = false
     }
-    const jump = (i) => box.value.querySelectorAll('.shelf')[i].scrollIntoView()
+    async function pickList() {
+      const l = list.value, known = new Map(l.items.map((a) => [a.id, a]))
+      const ids = await get('/api/assets/ids', { ...l.q, merge: l.q.kind === 'image' })
+      pickMany(ids.map((i) => known.get(i) || { id: i, kind: l.q.kind, name: String(i) }))
+    }
+    const scrolled = () => { stuck.value = box.value.scrollTop >= panel.value.offsetHeight && box.value.scrollTop > 0 }
+    const order = computed(() => ['', ...(group.value?.secs || []).flatMap((c) => c.subs.map((x) => x.id))])
+    const turnTo = (d) => { const o = order.value; show(group.value, o[(Math.max(0, o.indexOf(sub.value)) + d + o.length) % o.length]) }
+    const heading = computed(() => {
+      const all = (group.value?.secs || []).flatMap((c) => [...(c.all ? [c.all] : []), ...c.subs])
+      return all.find((x) => x.id === sub.value)?.name || group.value?.name
+    })
+    const last = computed(() => [...picked.values()].slice(-6))
 
     // 快速查找：角色、图片、台词、视频一起搜
     const pal = ref(false), q = ref(''), sel = ref(0), ask = ref(), found = ref([])
@@ -241,9 +341,10 @@ boot({
     addEventListener('keydown', (e) => {
       if (((e.ctrlKey || e.metaKey) && e.key === 'k') || (e.key === '/' && !/INPUT/.test(e.target.tagName))) { e.preventDefault(); pal.value = true }
       else if (e.key === 'Escape' && !S.view && !pal.value && who.value) go('cast')
+      else if (/^Arrow(Left|Right)$/.test(e.key) && !S.view && !pal.value && !e.altKey && !/INPUT/.test(e.target.tagName) && order.value.length > 1 && (tab.value !== 'cast' || who.value)) turnTo(e.key === 'ArrowLeft' ? -1 : 1)
     })
     onMounted(() => { start({ list: false }); addEventListener('hashchange', route); route() })
-    return { TABS, tab, who, element, job, elements, jobs, people, busts, go, peer, near, shelves, busy, box, fill, pickShelf, jump, pal, q, sel, ask, hits, flat }
+    return { TABS, tab, who, element, job, elements, jobs, people, busts, go, peer, near, groups, group, sub, show, list, busy, box, panel, stuck, scrolled, turnTo, heading, fill, pickList, last, pal, q, sel, ask, hits, flat }
   },
 })
 </script>
