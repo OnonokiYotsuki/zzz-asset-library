@@ -1,12 +1,12 @@
-"""角色的 3D 模型：每套模型由哪些部件拼成、部件贴哪张图、在哪个游戏文件里。
+"""角色、敌人、邦布和 NPC 的 3D 模型：每套模型由哪些部件拼成、部件贴哪张图、在哪个游戏文件里。
 
 这份对照表（models.json）随程序附带，看 3D 时按它现场解出部件。游戏更新后文件位置会变，
 解包时勾选 3D 模型会重新扫描游戏文件，把新的对照表存进素材库。
 同一模型的贴图在列表里合成一张卡片，随程序附带的表有变动时，把 category.RULES_VERSION 加一。
 
 对照表是这样查出来的：
-  角色预制体（Avatar_..._Model）→ 部件（SkinnedMeshRenderer）→ 材质 → 主贴图
-少数部件的网格方向或大小和别的部件不同，用共同骨骼的绑定姿势算出修正（matrix）。
+  预制体（如 Avatar_..._Model）→ 部件（SkinnedMeshRenderer）→ 材质 → 主贴图
+少数部件的网格方向或大小和别的部件不同，用共同骨骼的绑定姿势算出修正（matrix）；整个躺着的也在这里扶正。
 部件的网格常常单独存放，预制体里没有指向它，要按名字找：SeparateMesh_<预制体>_<部件> 或 <部件>。
 """
 from __future__ import annotations
@@ -20,18 +20,21 @@ import tempfile
 import threading
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from itertools import product
 from pathlib import Path
 from statistics import median
 
 from . import gamefs
-from .category import stem
+from .category import MODEL_TOPICS as TOPICS, stem
 from .db import Database
 from .jobs import Job
 from .media import MediaError
 from .settings import Settings
 
 BUILT_IN = Path(__file__).with_name("models.json")
-PREFAB = r"^Avatar_.+_Model$"
+# NPC_100200014 这样的路人由通用的脸、头发、衣服拼成，不算；最后两个敌人的名字没有 _Model
+PREFAB = r"^(?:(?:Avatar|Bangboo|Monster|NPC)_(?!\d).+_Model|Monster_(?:NamelessOne|RoscaSolider))$"
+SHARED = re.compile(r"NPC_(?:Male|Female|Child|Bangboo|Static|Share|Bone)_|Bangboo_Eyes_")  # 很多模型共用的贴图，不归任何一个
 _node = re.compile(rb"([\w .\-]+)\x00\x01Model")  # FBX 里的节点名
 
 
@@ -88,24 +91,52 @@ def _inverse(m: list) -> list:
     return [[*r, -(r[0] * x + r[1] * y + r[2] * z)] for r in rows] + [[0.0, 0.0, 0.0, 1.0]]
 
 
-def align(parts: dict[str, dict]) -> dict[str, list[float]]:
+SAME = [[float(r == c) for c in range(4)] for r in range(4)]
+STAND = [[1.0, 0, 0, 0], [0, 0, -1.0, 0], [0, 1.0, 0, 0], [0, 0, 0, 1.0]]  # Y 轴朝上转成 Z 轴朝上
+
+
+def _differs(a: list, b: list, limit: float) -> bool:
+    return any(abs(a[r][c] - b[r][c]) > limit for r in range(4) for c in range(4))
+
+
+def _lying(placed: dict[str, list], boxes: dict[str, list]) -> bool:
+    """站着的模型脚底是 Z=0，躺着的脚底是 Y=0、Z 有正有负。boxes 是各部件在三个轴上的范围。"""
+    points = [[sum(m[r][i] * v for i, v in enumerate((*p, 1))) for r in range(3)] for n, m in placed.items() if n in boxes for p in product(*boxes[n])]
+    if not points:
+        return False
+    _, ys, zs = zip(*points)
+    height = max(ys) - min(ys)
+    return min(zs) < -0.05 * height and min(ys) > -0.06 * height
+
+
+def align(parts: dict[str, dict], boxes: dict[str, list] | None = None) -> dict[str, list[float]]:
     """{部件: {骨骼: 绑定姿势}} → 要修正的部件的矩阵（按行 16 个数，用在导出的 OBJ 上）。
 
     绑定姿势把网格坐标变成骨骼坐标，两个部件有同一根骨骼，就能算出它们的相对位置。以脸为准，没有脸就以骨骼最多的为准。
     """
+    parts = {n: {b: m for b, m in pose.items() if _differs(m, SAME, 1e-4)} for n, pose in parts.items()}  # 姿势全是默认值的只是占位
     left = sorted(parts, key=lambda n: ("Face" not in n, -len(parts[n]), n))
     out = {}
     while left:
+        placed = {left[0]: SAME}
         known = dict(parts[left.pop(0)])
         while name := next((n for n in left if parts[n].keys() & known.keys()), None):
             left.remove(name)
             pose = parts[name]
             found = [_mul(_inverse(known[b]), pose[b]) for b in pose.keys() & known.keys()]
             m = [[median(f[r][c] for f in found) for c in range(4)] for r in range(4)]  # 个别骨骼的姿势会不一样
+            size = [sum(m[r][c] ** 2 for r in range(3)) for c in range(3)]
+            if max(size) > 1.1 * min(size):  # 各方向缩放不一样，说明骨骼对不上，保持原样
+                m = SAME
             back = _inverse(m)
             for b in pose.keys() - known.keys():
                 known[b] = _mul(pose[b], back)
-            if any(abs(m[r][c] - (r == c)) > 0.02 for r in range(4) for c in range(4)):
+            placed[name] = m
+        lying = _lying(placed, boxes or {})
+        for name, m in placed.items():
+            if lying:
+                m = _mul(STAND, m)
+            if _differs(m, SAME, 0.02):
                 # 导出的 OBJ 左右是反的，矩阵也跟着反
                 out[name] = [round(-m[r][c] if (r == 0) != (c == 0) else m[r][c], 4) + 0.0 for r in range(4) for c in range(4)]
     return out
@@ -167,19 +198,23 @@ class Catalog:
             out[name] = self.texture.get((tex.get("_MainTex") or {}).get("m_Texture", {}).get("m_PathID"))
         return out
 
-    def _bind_poses(self, blk: str, names: set[str]) -> dict[tuple[str, str], dict]:
+    def _bind_poses(self, blk: str, names: set[str]) -> dict[tuple[str, str], tuple[dict, list]]:
+        """网格的绑定姿势，和它在三个轴上的范围。"""
         found = self._export(blk, "--types", "Mesh", "--names", "^(" + "|".join(map(re.escape, sorted(names))) + ")$", "--export_type", "JSON")
         out = {}
         for name, data in found.items():
             d = json.loads(data[0])
             poses = [[[m[f"M{c}{r}"] for c in range(4)] for r in range(4)] for m in d["m_BindPose"] or []]
-            out[blk, name] = dict(zip(d["m_BoneNameHashes"] or [], poses))
+            points = d["m_Vertices"] or [0.0]
+            size = len(points) // (d["m_VertexCount"] or 1) or 1
+            box = [(min(points[i::size], default=0.0), max(points[i::size], default=0.0)) for i in range(3)]
+            out[blk, name] = dict(zip(d["m_BoneNameHashes"] or [], poses)), box
         return out
 
     def build(self) -> list[dict]:
         with ThreadPoolExecutor(self.settings.workers) as pool:
             blks = sorted({b for found in self.prefab.values() for b in found})
-            self.job.set_phase("整理角色模型的部件", len(blks))
+            self.job.set_phase("整理模型的部件", len(blks))
 
             def prefabs(blk):
                 found = self._prefabs_in(blk)
@@ -227,7 +262,7 @@ class Catalog:
                 if mesh:
                     textures_ = [main.get(self.material[m][0]) if m in self.material else None for m in p["materials"]]
                     rows.append({"name": p["name"], "mesh": mesh[0], "file": mesh[1], "textures": textures_})
-            if rows:
+            if any(t for r in rows for t in r["textures"]):
                 out.append({"name": re.sub(r"^Avatar_(?:Female|Male)_Size\d+_|_Model$", "", name), "parts": sorted(rows, key=lambda r: r["name"])})
 
         meshes: dict = defaultdict(set)
@@ -245,7 +280,8 @@ class Catalog:
             for found in pool.map(poses, meshes.items()):
                 bind.update(found)
         for m in out:
-            fixes = align({p["name"]: bind.get((p["file"], p["mesh"]), {}) for p in m["parts"]})
+            found = {p["name"]: bind[p["file"], p["mesh"]] for p in m["parts"] if (p["file"], p["mesh"]) in bind}
+            fixes = align({n: pose for n, (pose, _) in found.items()}, {n: box for n, (_, box) in found.items() if not EXTRA.search(n)})
             for p in m["parts"]:
                 if p["name"] in fixes:
                     p["matrix"] = fixes[p["name"]]
@@ -275,18 +311,33 @@ def _table(library: Path) -> dict:
     key = str(saved), saved.stat().st_mtime_ns if saved.is_file() else 0
     if key not in _tables:
         table = load(library)
-        table["models"].sort(key=lambda m: (len(m["name"]), m["name"]))  # 名字短的（原皮）在前
+        table["models"].sort(key=lambda m: (list(TOPICS.values()).index(topic(m["name"])), len(m["name"]), m["name"]))  # 角色在前，名字短的（原皮）在前
         table["names"] = {m["name"] for m in table["models"]}
-        table["owner"] = {}  # 贴图 → 模型，几套皮肤共用的算原皮的
-        for m in table["models"]:
-            for t in (t for p in m["parts"] for t in p["textures"] if t):
-                table["owner"].setdefault(_base(t), m["name"])
+        table["owner"] = {}  # 贴图 → 模型，几套皮肤共用的算原皮的，几个敌人共用的算名字对得上的
+        bare = lambda name: re.sub("^(?:Monster|Bangboo|NPC)_", "", name)  # noqa: E731
+        uses = [(m["name"], t) for m in table["models"] for p in m["parts"] for t in p["textures"] if t and not SHARED.match(t)]
+        uses.sort(key=lambda u: topic(u[0]) != TOPICS["Avatar"] and not bare(u[1]).startswith(bare(u[0])))
+        for name, texture in uses:
+            table["owner"].setdefault(_base(texture), name)
         _tables.clear()
         _tables[key] = table
     return _tables[key]
 
 
 # ---------------------------------------------------------------- 看 3D
+
+def topic(model: str) -> str:
+    """模型在列表里属于哪一类。NPC 里也有邦布。"""
+    if re.match(r"NPC_\w*(?:Bangboo|boo$)", model):
+        return TOPICS["Bangboo"]
+    return TOPICS.get(model.split("_")[0], TOPICS["Avatar"])
+
+
+def topics(library: Path, rows) -> dict[int, str]:
+    """贴图 id → 它的模型属于哪一类。"""
+    table = _table(library)
+    return {r["id"]: topic(name) for r in rows if (name := _owner(table, stem(r["name"])))}
+
 
 def _base(texture: str) -> str:
     """同一个部件的颜色、法线、材质贴图只有结尾不同：Ellen_Face_D、Ellen_Face_N。"""
@@ -352,15 +403,16 @@ def find(settings: Settings, asset) -> list[dict]:
     if asset["kind"] != "image" or asset["category"] != "model":
         return []
     table, base = _table(settings.library_path), _base(stem(asset["name"]))
-    return [m for m in table["models"] if any(t and _base(t) == base for p in m["parts"] for t in p["textures"])] or [
-        m for m in table["models"] if m["name"] == _owner(table, stem(asset["name"]))
-    ]
+    own = _owner(table, stem(asset["name"]))
+    found = [m for m in table["models"] if m["name"] == own or any(t and _base(t) == base for p in m["parts"] for t in p["textures"])]
+    return sorted(found, key=lambda m: m["name"] != own)
 
 
 # 手里拿的和飘在旁边的东西，默认不显示
 EXTRA = re.compile(
     r"Weapon|FX|Screen|PingMu|PET$|Watch|Cockpit|SeedSr|_Disc|Cannon|Floater|Sticker|Bullets|_Item|Leaf|Spoon|Mantou|Motuoche"
-    r"|Phone|Pendant|Badge|Belle_Head_|Props|Bangboo|Lantern|Daopian|Cissia_Line|Yuansy|Surfboard|Compact|Rina_(?:Ana|Dru)", re.I)
+    r"|Phone|Pendant|Badge|Belle_Head_|Props|NuoCha_[a-z]+Bangboo|Lantern|Daopian|Cissia_Line|Yuansy|Surfboard|Compact|Rina_(?:Ana|Dru)", re.I)
+EXTRA_MONSTER = re.compile(r"Weapon|_FX|Effect", re.I)  # 敌人和邦布的炮管、屏幕长在身上，不算
 BODY = re.compile(r"Lycaon_Weapon|Body_Weapon")  # 名字叫武器，其实是莱卡恩的腿、朱鸢的护甲
 
 
@@ -377,7 +429,8 @@ def describe(settings: Settings, db: Database, asset) -> list[dict]:
         ids.update({r["name"]: r["id"] for r in rows})  # 有重名的用最大的
     out = []
     for m in found:
-        body = [p for p in m["parts"] if BODY.search(p["name"]) or not EXTRA.search(p["name"])]
+        extra = EXTRA_MONSTER if m["name"].startswith(("Monster_", "Bangboo_")) else EXTRA
+        body = [p for p in m["parts"] if BODY.search(p["name"]) or not extra.search(p["name"])]
         shown = {p["name"] for p in body or m["parts"]}  # 模型本身就是武器时全部显示
         out.append({"name": m["name"], "parts": [
             {
@@ -484,7 +537,7 @@ def run(job: Job, settings: Settings, data_dir: Path) -> None:
     if (version and version != table["version"]) or not files <= blocks.keys():
         table = {"version": version or table["version"], "models": _scan(job, settings, blocks, procs)}
         if not table["models"]:
-            raise RuntimeError("没有在游戏文件里找到角色模型")
+            raise RuntimeError("没有在游戏文件里找到模型")
         (settings.library_path / "models.json").write_text(json.dumps(table, ensure_ascii=False), "utf-8")
         files = {p["file"] for m in table["models"] for p in m["parts"]}
 

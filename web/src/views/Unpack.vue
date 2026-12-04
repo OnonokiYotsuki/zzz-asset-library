@@ -36,7 +36,7 @@
           <n-checkbox value="image" label="图片（贴图、立绘、图标等）" />
           <n-checkbox value="audio" label="音频（语音、音乐、音效）" />
           <n-checkbox value="video" label="视频（只建索引，可导出原始 .usm）" />
-          <n-checkbox value="model" label="3D 模型（角色）" title="提前解出全部角色模型，看 3D 时不用等" />
+          <n-checkbox value="model" label="3D 模型" title="提前解出全部角色、敌人、邦布和 NPC 的模型，看 3D 时不用等" />
         </n-checkbox-group>
       </n-space>
       <div v-if="kinds.includes('image')" class="cats">

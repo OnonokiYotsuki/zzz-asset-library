@@ -20,7 +20,7 @@ CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
 ALL = frozenset(CATEGORIES)
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
-RULES_VERSION = "12"
+RULES_VERSION = "13"
 
 # 按顺序匹配，先命中先算。这些正则也会传给 AnimeStudio（.NET），只用两边通用的写法
 NAME_RULES = [
@@ -156,11 +156,11 @@ TOPIC_RULES = {cat: [(topic, re.compile(rx)) for topic, rx in rules] for cat, ru
         ("无名", r"^Texture2D|^[0-9_]"),
     ],
 }.items()}
-MODEL_TOPIC = "角色模型"  # 能看 3D 的贴图，见 models.py
+MODEL_TOPICS = {"Avatar": "角色模型", "Monster": "敌人模型", "Bangboo": "邦布模型", "NPC": "NPC 模型"}  # 能看 3D 的贴图，见 models.py
 # 界面上按规则的顺序排，常看的提前，看不出内容的放后面
 _last = ("场景远景", "动画数据")
 _topics = [t for rules in TOPIC_RULES.values() for t, _ in rules if t not in _last]
-TOPIC_ORDER = {topic: i for i, topic in enumerate(dict.fromkeys([MODEL_TOPIC, "角色", *_topics, *_last]))}
+TOPIC_ORDER = {topic: i for i, topic in enumerate(dict.fromkeys([*MODEL_TOPICS.values(), "角色", *_topics, *_last]))}
 SHARED_TOPICS = {"role", "collect", "weapon"}  # 这些名字很独特，不同来源文件里同名的也是同一张图
 _size_word = re.compile(r"_?([Bb]ig|[Ss]mall)(?=\d*(_\d+)?$|_[SABC]$)")
 _mindscape = re.compile(r"^(Mindscape_\d{4})_(?:\w+_)?\d$")  # 同一角色的三张意象影画，有的还带背景图
@@ -271,14 +271,15 @@ def regroup(db) -> None:
         find_copies(rows),
         find_groups(r for r in rows if r["category"] == "ui"),
         find_seq_groups(r for r in rows if r["category"] == "seq"),
-        in_models := models.find_groups((r for r in rows if r["category"] == "model"), db.path.parent),
+        models.find_groups((r for r in rows if r["category"] == "model"), db.path.parent),
     ):
         cover.update((i, k) for k, ids in groups.items() for i in ids)
+    in_models = models.topics(db.path.parent, (r for r in rows if r["category"] == "model"))
     changes = []
     for r in rows:
         group = cover.get(r["id"])
         name = names[group or r["id"]]
-        topic = MODEL_TOPIC if group in in_models else topic_of(name, r["category"])
+        topic = in_models.get(r["id"]) or topic_of(name, r["category"])
         new = (topic, role_of(stem(name)), item_name(stem(name)), group)
         if new != (r["topic"], r["role"], r["title"], r["group_id"]):
             changes.append((*new, r["id"]))

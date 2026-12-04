@@ -563,7 +563,7 @@ def asset_file(asset_id: int, download: bool = False, raw: bool = False):
 
 @app.get("/api/assets/{asset_id}/models")
 def asset_models(asset_id: int):
-    """用到这张贴图的角色模型。"""
+    """用到这张贴图的模型。"""
     return models.describe(S(), DB(), _get_asset(asset_id))
 
 

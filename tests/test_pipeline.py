@@ -747,6 +747,9 @@ def test_models(env, monkeypatch):
     assert [(p["name"], p["on"], p["textures"]) for p in model["parts"]] == [
         ("Ann_Body", True, [ids["Ann_Body_D.png"], None]), ("Ann_Weapon", False, [ids["Ann_Body_D.png"], None]),
     ]
+    assert [models.topic(n) for n in ("Ann", "Monster_Ann", "NPC_Ann", "Bangboo_Ann", "NPC_Annboo", "NPC_BangbooAnn")] == [
+        "角色模型", "敌人模型", "NPC 模型", "邦布模型", "邦布模型", "邦布模型",
+    ]
     assert c.get("/api/models/Ann/Ann_Body").text.startswith("v 0 0 0")
     r = c.get("/api/models/Ann/Ann_Weapon")
     assert r.status_code == 422 and "解包" in r.json()["detail"]
@@ -808,15 +811,20 @@ def test_model_map(tmp_path):
 
 
 def test_align():
-    """部件和脸有同一根骨骼但方向不同时，算出转正用的矩阵；隔着别的部件连起来的也算。"""
+    """部件和脸有同一根骨骼但方向不同时，算出转正用的矩阵；隔着别的部件连起来的也算。整个躺着的扶起来。"""
     from zzzlib import models
 
-    same = [[1.0, 0, 0, 0], [0, 1.0, 0, 0], [0, 0, 1.0, 0], [0, 0, 0, 1.0]]
-    moved = [[1.0, 0, 0, 2], [0, 1.0, 0, 0], [0, 0, 1.0, 0], [0, 0, 0, 1.0]]
-    turned = [[1.0, 0, 0, 0], [0, 0, -1.0, 0], [0, 1.0, 0, 0], [0, 0, 0, 1.0]]
+    same = [[1.0, 0, 0, 5], [0, 1.0, 0, 0], [0, 0, 1.0, 0], [0, 0, 0, 1.0]]
+    moved = [[1.0, 0, 0, 7], [0, 1.0, 0, 0], [0, 0, 1.0, 0], [0, 0, 0, 1.0]]
+    turned = [[1.0, 0, 0, 5], [0, 0, -1.0, 0], [0, 1.0, 0, 0], [0, 0, 0, 1.0]]
     parts = {"Body": {1: turned, 2: turned, 3: turned}, "Face": {1: same}, "Tail": {3: turned}, "Hair": {1: same, 4: same}, "Gun": {9: same}, "Hat": {4: moved}}
     assert models.align(parts) == {
         "Body": [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1],
         "Tail": [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1],
         "Hat": [1, 0, 0, -2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
     }
+    stand = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1]
+    assert models.align({"Body": {1: same}}, {"Body": [(-1, 1), (0, 2), (-0.3, 0.3)]}) == {"Body": stand}
+    assert models.align({"Body": {1: same}}, {"Body": [(-1, 1), (-0.3, 0.3), (0, 2)]}) == {}
+    nothing = [[1.0, 0, 0, 0], [0, 1.0, 0, 0], [0, 0, 1.0, 0], [0, 0, 0, 1.0]]  # 占位的骨骼不算
+    assert models.align({"Face": {1: turned}, "Eye": {1: nothing}}) == {}
