@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>原型 B 剪辑台</title>
+<link rel="icon" href="lib/logo-3d.png">
+<link rel="stylesheet" href="lib/core.css">
+<style>
+html, body, #app { height: 100%; }
+body { background: #0d0d0d; color: #f1f1f1; overflow: hidden; }
+#app { display: grid; grid: minmax(0, 1fr) auto / 76px 264px minmax(0, 1fr) 316px; }
+::-webkit-scrollbar-thumb { background-color: #555; }
+
+/* 左侧荧光条 */
+.rail { grid-row: 1 / 3; background: var(--lime); color: #111; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 0; }
+.rail > img { width: 58px; margin-bottom: 10px; }
+.rail button { width: 56px; height: 62px; display: grid; place-content: center; justify-items: center; gap: 3px; border-radius: 16px; font-size: 13px; font-weight: 900; }
+.rail button:hover { background: #bddb00; }
+.rail button[aria-current=true], .rail button[aria-pressed=true] { background: #111; color: var(--lime); }
+.rail .switch { margin-top: auto; flex-direction: column; background: #111; }
+
+/* 筛选栏 */
+.facets { overflow-y: auto; padding: 16px 14px 24px; background: #171717; scrollbar-gutter: stable; }
+.facets h2 { font-size: 15px; margin: 22px 4px 10px; display: flex; justify-content: space-between; align-items: center; }
+.facets h2:first-child { margin-top: 2px; }
+.facets h2 button { font-size: 12px; color: var(--lime); font-weight: 700; }
+.faces { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; max-height: 226px; overflow-y: auto; scrollbar-width: none; padding: 3px; }
+.faces button { aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: #2c2c2c; }
+.faces button:hover { background: #666; }
+.faces button[aria-pressed=true] { background: var(--lime); box-shadow: 0 0 0 2px var(--lime); }
+.faces img { width: 100%; }
+.mini { width: 100%; height: 32px; margin-bottom: 8px; padding: 0 12px; border: 0; border-radius: 16px; background: #2a2a2a; }
+.fac { width: 100%; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 17px; font-weight: 700; text-align: left; }
+.fac span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fac small { font: 14px var(--num); opacity: .5; }
+.fac:hover { background: #2a2a2a; }
+.fac[aria-pressed=true] { background: #fff; color: #111; font-weight: 900; }
+.sub .fac { height: 30px; padding-left: 26px; font-weight: 500; }
+.sub .fac[aria-pressed=true] { background: var(--lime); font-weight: 800; }
+.sub .sub .fac { height: 27px; padding-left: 42px; font-size: 13px; }
+.sub { margin: 2px 0 6px; }
+
+/* 中间 */
+.work { display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--hatch); }
+.tools { display: flex; align-items: center; gap: 10px; padding: 12px 18px; background: #0d0d0d; }
+.token { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 42px; padding: 5px 8px 5px 14px; border-radius: 21px; background: #262626; cursor: text; }
+.token:focus-within { box-shadow: 0 0 0 2px var(--lime); }
+.token input { flex: 1; min-width: 120px; border: 0; background: none; outline: none; box-shadow: none; font-size: 15px; padding: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 29px; padding: 0 8px 0 11px; border-radius: 15px; background: var(--lime); color: #111; font-weight: 800; white-space: nowrap; }
+.chip:hover { background: #fff; }
+.tools select { height: 38px; border: 0; border-radius: 19px; padding: 0 12px; background: #262626; font-weight: 700; }
+.tools input[type=range] { width: 96px; accent-color: var(--lime); }
+.sum { font: 22px/1 var(--num); white-space: nowrap; }
+
+.scroll { position: relative; overflow-y: auto; padding: 14px 18px 60px; user-select: none; }
+.flow { display: flex; flex-wrap: wrap; gap: 8px; }
+.flow::after { content: ""; flex: 9999 1 0; }
+.flow .tile { flex: var(--r) 1 calc(var(--r) * var(--h)); max-width: calc(var(--r) * var(--h) * 1.6); }
+.flow .t-main { aspect-ratio: var(--r); border-radius: 12px; }
+.flow figcaption { display: none; }
+.flow.big figcaption { display: block; padding: 5px 4px 2px; font-size: 13px; }
+.flow .t-n { bottom: 8px; } .flow.big .t-n { bottom: 52px; }
+.flow [data-tone="light"] { background: #bdbdbd; } .flow [data-tone="dark"], .flow .t-main { background: #2b2b2b; }
+.tile:hover .t-main { box-shadow: 0 0 0 2px #fff; }
+.tile.now .t-main { box-shadow: 0 0 0 4px #fff; }
+.tile.on .t-main { box-shadow: 0 0 0 4px var(--lime); }
+.tile.on.now .t-main { box-shadow: 0 0 0 4px var(--lime), 0 0 0 7px #fff; }
+.box { position: fixed; z-index: 9; border: 2px solid var(--lime); background: rgb(216 250 0 / .16); border-radius: 6px; pointer-events: none; }
+.lines { background: #171717; border-radius: 20px; padding: 8px; }
+.line:hover { background: #262626; } .line.on { background: #3c4500; } .l-play { background: #333; }
+.none { padding: 90px 0; text-align: center; font-size: 17px; font-weight: 800; } .none .btn { margin-top: 14px; }
+
+/* 右侧详情 */
+.side { display: flex; flex-direction: column; background: #171717; overflow-y: auto; }
+.s-pic { position: relative; flex: none; height: min(38vh, 330px); display: grid; place-items: center; overflow: hidden; background: #222; }
+.s-pic img { width: 100%; height: 100%; object-fit: contain; padding: 10px; }
+.s-pic[data-tone="light"] { background: #cfcfcf; } .s-pic[data-tone="dark"] { background: #303030; }
+.s-pic button { position: absolute; right: 12px; bottom: 12px; }
+.s-txt { padding: 18px; display: grid; gap: 12px; }
+.s-txt h2 { font-size: 22px; overflow-wrap: anywhere; }
+.s-txt p { font-size: 13px; color: #aaa; overflow-wrap: anywhere; }
+.s-txt dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 16px; } .s-txt dt { color: #aaa; } .s-txt dd { font-weight: 800; }
+.s-act { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.s-act .btn { padding: 0 8px; background: #333; box-shadow: none; } .s-act .btn:hover { background: #4a4a4a; } .s-act .btn.lime { grid-column: 1 / -1; background: var(--lime); } .s-act .btn.lime:hover { background: #e9ff52; }
+.keys { margin-top: auto; padding: 14px 18px 18px; display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 7px 10px; align-items: center; font-size: 13px; color: #aaa; }
+.keys kbd { opacity: 1; justify-self: start; color: #ddd; border-color: #666; }
+
+/* 片夹 */
+.tray { grid-column: 2 / -1; display: flex; align-items: center; gap: 16px; padding-inline: 18px; min-height: 108px; border-top: 2px solid #333; }
+.tray > b { font: 46px/1 var(--num); color: var(--lime); min-width: 46px; }
+.tray .reel { flex: 1; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; height: 62px; }
+.tray .reel button { flex: none; position: relative; height: 62px; min-width: 46px; max-width: 120px; border-radius: 8px; overflow: hidden; background: #333; display: grid; place-items: center; }
+.tray .reel img { height: 62px; width: 100%; object-fit: cover; }
+.tray .reel button:hover::after { content: "移除"; position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / .75); font-weight: 800; font-size: 13px; }
+.tray p { color: #bbb; font-weight: 700; }
+@media (max-width: 1180px) { #app { grid-template-columns: 76px 220px minmax(0, 1fr); } .side { display: none; } .sum { display: none; } }
+@media (max-width: 760px) { #app { grid-template-columns: 60px minmax(0, 1fr); } .facets { display: none; } .rail > img { width: 46px; } .rail button { width: 50px; } .tools input[type=range], .tools select { display: none; } .tray { gap: 8px; padding-inline: 10px; } }
+</style>
+</head>
+<body>
+<div id="app" v-cloak>
+  <nav class="rail">
+    <img src="lib/logo-3d.png" alt="绝区零">
+    <button v-for="[k, t] in KINDS" :key="k" :aria-current="S.kind === k" @click="setKind(k)"><ico :i="k" :s="22"></ico>{{ t }}</button>
+    <button :aria-pressed="S.fav" @click="S.fav = !S.fav"><ico i="star" :s="22"></ico>收藏</button>
+    <proto-switch now="b"></proto-switch>
+  </nav>
+
+  <aside class="facets">
+    <template v-if="S.kind !== 'video'">
+      <h2>角色 <button v-if="S.role" @click="S.role = ''">取消</button></h2>
+      <input class="mini" v-model="who" placeholder="找角色" aria-label="找角色">
+      <div class="faces"><button v-for="r in faces" :key="r.id" :aria-pressed="S.role === r.id" :title="r.name" @click="S.role = S.role === r.id ? '' : r.id; S.role && (S.category = S.topic = '')"><img v-if="r.icon" :src="'/api/assets/' + r.icon.id + '/thumb'" :alt="r.name"></button></div>
+    </template>
+    <h2>种类</h2>
+    <template v-for="c in cats" :key="c.value">
+      <button class="fac" :aria-pressed="S.category === c.value" @click="setCat(c.value)"><span>{{ c.label }}</span><small>{{ n(c.count) }}</small></button>
+      <div class="sub" v-if="S.category === c.value && groups.length > 1">
+        <template v-for="g in groups" :key="g.value">
+          <button class="fac" :aria-pressed="S.topic === g.value" @click="S.topic = S.topic === g.value ? '' : g.value"><span>{{ g.label }}</span><small>{{ n(g.count) }}</small></button>
+          <div class="sub" v-if="S.topic.split('/')[0] === g.value && g.kids.length"><button v-for="k in g.kids" :key="k.value" class="fac" :aria-pressed="S.topic === k.value" @click="setTopic(k.value)"><span>{{ k.label }}</span><small>{{ n(k.count) }}</small></button></div>
+        </template>
+      </div>
+    </template>
+    <template v-if="S.stats?.versions?.length > 1">
+      <h2>版本新增</h2>
+      <button v-for="v in S.stats.versions" :key="v.version" class="fac" :aria-pressed="S.newIn === v.version" @click="S.newIn = S.newIn === v.version ? '' : v.version"><span>{{ v.version }}</span><small>{{ n(v.added) }}</small></button>
+    </template>
+  </aside>
+
+  <section class="work">
+    <div class="tools">
+      <label class="token"><ico i="search"></ico>
+        <button v-for="c in chips.filter(c => c.label[0] !== '“')" :key="c.label" class="chip" :aria-label="'去掉 ' + c.label" @click.prevent="c.off">{{ c.label }} <ico i="x" :s="12"></ico></button>
+        <input v-model="S.q" data-search :placeholder="chips.length ? '继续搜' : '搜名称、路径、备注'" aria-label="搜索" @keydown.backspace="!S.q && chips.length && chips[chips.length - 1].off()"><kbd>/</kbd></label>
+      <span class="sum">{{ n(S.total) }}</span>
+      <input v-if="S.kind !== 'audio'" type="range" min="90" max="320" v-model.number="size" aria-label="图片大小" title="图片大小">
+      <select v-model="S.sort" aria-label="排序"><option v-for="[v, t] in SORTS" :key="v" :value="v">{{ t }}</option></select>
+    </div>
+    <div class="scroll" ref="scroller" @pointerdown="down">
+      <p class="none" v-if="S.error">{{ S.error }}<br><button class="btn" @click="load(true)">重试</button></p>
+      <p class="none" v-else-if="!S.loading && !S.items.length">没有符合条件的素材<br><button class="btn lime" @click="clearAll">清除全部筛选</button></p>
+      <div v-else-if="S.kind === 'audio'" class="lines"><voice-line v-for="a in S.items" :key="a.id" :a="a" :list="S.items"></voice-line></div>
+      <div v-else class="flow" :class="{ big: size > 190 }" :style="{ '--h': size + 'px' }"><tile v-for="a in S.items" :key="a.id" :class="{ now: cur?.id === a.id }" :a="a" :list="S.items" @open="cur = $event" @dblclick="open(S.items, a)"></tile></div>
+      <div v-more :data-n="S.items.length"></div>
+    </div>
+    <div v-if="box" class="box" :style="box"></div>
+  </section>
+
+  <aside class="side">
+    <template v-if="cur">
+      <div class="s-pic"><img v-if="cur.kind === 'image'" v-tone :key="cur.id" :src="full(cur.id)" :style="limit(cur, 2.5)" alt=""><ico v-else i="video" :s="60"></ico><button class="btn" @click="open(S.items, cur)"><ico i="expand" :s="15"></ico> 看大图</button></div>
+      <div class="s-txt">
+        <h2>{{ title(cur) }}</h2><p>{{ cur.folder }}/{{ cur.name }}</p>
+        <dl><dt>尺寸</dt><dd>{{ dims(cur) }}</dd><dt>大小</dt><dd>{{ mb(cur.size) }}</dd><dt>版本</dt><dd>{{ cur.first_version }}</dd></dl>
+        <div class="s-act">
+          <button class="btn lime" @click="pick(cur)"><ico i="check" :s="16"></ico> {{ picked.has(cur.id) ? '移出片夹' : '放进片夹' }}</button>
+          <button class="btn" @click="fav(cur)"><ico i="star" :s="16"></ico> {{ favs.has(cur.id) ? '已收藏' : '收藏' }}</button>
+          <button class="btn" @click="similar" :disabled="!cur.role && !cur.topic"><ico i="search" :s="16"></ico> 找同类</button>
+        </div>
+      </div>
+    </template>
+    <div class="keys"><kbd>方向键</kbd>移动<kbd>空格</kbd>放进片夹<kbd>回车</kbd>看大图<kbd>F</kbd>收藏<kbd>拖动</kbd>框选<kbd>Ctrl A</kbd>全选</div>
+  </aside>
+
+  <footer class="tray film">
+    <b v-if="picked.size">{{ n(picked.size) }}</b>
+    <p v-if="!picked.size">在图片之间拖动就能框选。换了筛选条件，片夹里的素材也不会丢。</p>
+    <template v-else>
+      <div class="reel"><button v-for="a in reel" :key="a.id" :title="title(a)" @click="pick(a)"><img v-if="a.kind === 'image'" :src="thumb(a)" loading="lazy" alt=""><ico v-else :i="a.kind"></ico></button></div>
+      <button class="btn" @click="clearPicked">清空</button>
+      <button class="btn lime" @click="exportPicked"><ico i="down" :s="16"></ico> 导出</button>
+    </template>
+  </footer>
+  <extras></extras>
+</div>
+<script src="lib/vue.global.prod.js"></script>
+<script src="lib/core.js"></script>
+<script>
+boot({
+  setup() {
+    const who = ref(''), cur = ref(null), box = ref(null), scroller = ref()
+    const size = ref(+localStorage.getItem('proto.size') || 150)
+    watch(size, (v) => localStorage.setItem('proto.size', v))
+    const faces = computed(() => [...S.roles].reverse().filter((r) => r.icon && r.name.includes(who.value.trim())))
+    const groups = computed(() => tree(S.category))
+    const reel = computed(() => [...picked.values()].slice(-60).reverse())
+    watch(() => S.items, () => { if (S.kind === 'audio') cur.value = null })
+    watch(() => S.items.length, () => { if (S.items.length && S.kind !== 'audio' && !S.items.some((a) => a.id === cur.value?.id)) cur.value = S.items[0] })
+    watch(() => S.view?.i, (i) => { if (i != null) cur.value = S.view.list[i] })
+
+    const similar = () => Object.assign(S, { role: '', q: '', category: cur.value.category, topic: cur.value.topic || '' })
+
+    // 方向键按屏幕上的位置移动
+    const move = (dx, dy) => {
+      const all = [...scroller.value.querySelectorAll('.tile')].map((el) => ({ el, b: el.getBoundingClientRect() }))
+      const at = all.findIndex((x) => +x.el.dataset.id === cur.value?.id)
+      if (at < 0) return
+      let to = at + dx
+      if (dy) {
+        const b = all[at].b, mid = b.left + b.width / 2
+        const row = all.filter((x) => (dy > 0 ? x.b.top > b.top + 4 : x.b.top < b.top - 4))
+        const top = dy > 0 ? Math.min(...row.map((x) => x.b.top)) : Math.max(...row.map((x) => x.b.top))
+        const near = row.filter((x) => Math.abs(x.b.top - top) < 4).sort((p, q) => Math.abs(p.b.left + p.b.width / 2 - mid) - Math.abs(q.b.left + q.b.width / 2 - mid))[0]
+        to = all.indexOf(near)
+      }
+      if (!all[to]) return
+      cur.value = S.items.find((a) => a.id === +all[to].el.dataset.id)
+      all[to].el.scrollIntoView({ block: 'nearest' })
+    }
+    addEventListener('keydown', (e) => {
+      if (S.view || /INPUT|SELECT/.test(e.target.tagName)) return
+      if ((e.ctrlKey || e.metaKey) && e.key === 'a') { e.preventDefault(); return pickAll() }
+      if (e.ctrlKey || e.metaKey || S.kind === 'audio' || !cur.value) return
+      const act = {
+        ArrowLeft: () => move(-1, 0), ArrowRight: () => move(1, 0), ArrowUp: () => move(0, -1), ArrowDown: () => move(0, 1),
+        ' ': () => pick(cur.value, S.items, e), Enter: () => open(S.items, cur.value), f: () => fav(cur.value),
+      }[e.key]
+      // 焦点在别的按钮上时，回车和空格还是按那个按钮
+      if (!act || ((e.key === ' ' || e.key === 'Enter') && e.target.closest('button') && !e.target.closest('.t-main'))) return
+      e.preventDefault()
+      act()
+    })
+
+    // 框选
+    const down = (e) => {
+      if (e.button || e.pointerType === 'touch' || e.target.closest('.t-pick, .t-fav, .line') || e.offsetX > scroller.value.clientWidth) return
+      const sc = scroller.value, x0 = e.clientX, y0 = e.clientY + sc.scrollTop
+      let r = null
+      const onMove = (m) => {
+        const y = y0 - sc.scrollTop
+        if (!r && Math.hypot(m.clientX - x0, m.clientY - y) < 8) return
+        const edge = sc.getBoundingClientRect()
+        if (m.clientY > edge.bottom - 30) sc.scrollTop += 18
+        if (m.clientY < edge.top + 30) sc.scrollTop -= 18
+        r = { l: Math.min(x0, m.clientX), t: Math.min(y, m.clientY), r: Math.max(x0, m.clientX), b: Math.max(y, m.clientY) }
+        box.value = { left: r.l + 'px', top: r.t + 'px', width: r.r - r.l + 'px', height: r.b - r.t + 'px' }
+      }
+      const up = () => {
+        removeEventListener('pointermove', onMove)
+        box.value = null
+        if (!r) return
+        const ids = new Set([...sc.querySelectorAll('.tile')].filter((el) => { const b = el.getBoundingClientRect(); return b.left < r.r && b.right > r.l && b.top < r.b && b.bottom > r.t }).map((el) => +el.dataset.id))
+        pickMany(S.items.filter((a) => ids.has(a.id)))
+        // 拖完松手会触发一次点击，忽略掉
+        const stop = (c) => { c.stopPropagation(); c.preventDefault() }
+        addEventListener('click', stop, { capture: true, once: true })
+        setTimeout(() => removeEventListener('click', stop, { capture: true }), 50)
+      }
+      addEventListener('pointermove', onMove)
+      addEventListener('pointerup', up, { once: true })
+    }
+    onMounted(() => { S.topic = 'role/意象影画'; start() })
+    return { who, cur, box, scroller, size, faces, cats, groups, chips, reel, similar, down }
+  },
+})
+</script>
+</body>
+</html>

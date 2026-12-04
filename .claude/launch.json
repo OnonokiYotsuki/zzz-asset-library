@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "prototypes",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["prototypes/serve.py"],
+      "port": 8770
+    }
+  ]
+}
