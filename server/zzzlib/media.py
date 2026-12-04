@@ -295,7 +295,7 @@ def _safe_part(s: str) -> str:
 
 
 def export_name(asset, ext: str = "") -> str:
-    """导出时的相对路径：图片保持容器结构；音频用 语言/包名/备注或ID.wav。ext 是转换后的扩展名。"""
+    """导出时的相对路径：图片保持容器结构；音频用 语言/包名/备注_原名或ID.wav。ext 是转换后的扩展名。"""
     folder = "/".join(_safe_part(p) for p in asset["folder"].split("/") if p)
     if asset["kind"] in ("image", "video"):
         name = _safe_part(asset["name"])
@@ -305,9 +305,9 @@ def export_name(asset, ext: str = "") -> str:
             stem, dot, ext = name.rpartition(".")
             name = f"{_safe_part(asset['note'].strip())}_{stem}.{ext}" if dot else name
     else:
-        base = asset["note"].strip() or asset["name"]
+        base = asset["title"] or asset["name"]
         if asset["note"].strip():
-            base = f"{_safe_part(base)}_{asset['name']}"
+            base = f"{_safe_part(asset['note'].strip())}_{base}"
         name = f"{_safe_part(base)}.wav"
     return f"{folder}/{name}" if folder else name
 

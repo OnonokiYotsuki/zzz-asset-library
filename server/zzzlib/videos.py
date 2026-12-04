@@ -1,13 +1,13 @@
-"""视频分类：看目录和文件名。种类和小类直接用中文名，界面按规则的顺序显示。"""
+"""视频分类：看目录和文件名。"""
 from __future__ import annotations
 
-import re
 from pathlib import PurePosixPath
 
-from .roles import ROLES, role_name
+from .roles import role_name
+from .rules import Rules
 
-# (种类, 小类, 匹配“目录/文件名”的正则)，按顺序匹配；有括号的用括号里的内容再往下分一层
-RULES = [(cat, topic, re.compile(rx)) for cat, topic, rx in [
+# 匹配“目录/文件名”
+RULES = Rules([
     ("剧情", "过场动画", r"/(?:Csr?_|TL_)?(C777|C888|C\d\d)\d?_[^/]*$"),
     ("剧情", "过场动画", r"/Cut[Ss]cene_(Chapter\d)"),
     ("剧情", "过场动画", r"/Procedure/"),
@@ -42,24 +42,10 @@ RULES = [(cat, topic, re.compile(rx)) for cat, topic, rx in [
     ("其他", "登录", r"/(?:Launch|CreateRole)/"),
     ("其他", "街区", r"/MainCity/"),
     ("其他", "其他", r""),
-]]
-_order = {key: i for i, key in enumerate(dict.fromkeys((cat, topic) for cat, topic, _ in RULES))}
-_role_order = {r.name: i for i, r in enumerate(ROLES)}
-
+])
 
 def classify(folder: str, name: str) -> tuple[str, str]:
-    path = f"/{folder}/{PurePosixPath(name).stem}"
-    for cat, topic, rx in RULES:
-        if m := rx.search(path):
-            if not m.groups():
-                return cat, topic
-            return cat, f"{topic}/{role_name(int(m[1])) if topic == '角色' else m[1]}"
-
-
-def rank(cat: str, topic: str) -> tuple[int, int]:
-    """在界面上的顺序。"""
-    top, _, sub = topic.partition("/")
-    return _order.get((cat, top), len(_order)), _role_order.get(sub, len(_role_order))
+    return RULES.classify(f"/{folder}/{PurePosixPath(name).stem}", lambda number: role_name(int(number)))
 
 
 def update(db) -> None:

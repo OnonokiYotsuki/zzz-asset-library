@@ -21,7 +21,7 @@
         </div>
       </div>
 
-      <div class="section" v-if="kind === 'image' && roles.length">
+      <div class="section" v-if="kind !== 'video' && roles.length">
         <div class="item" :class="{ on: role }" @click="pickRole = true">
           {{ role ? `角色：${roleName}` : '按角色看…' }}
           <n-button v-if="role" text size="tiny" title="取消角色筛选" @click.stop="setRole('')">✕</n-button>
@@ -177,7 +177,10 @@
             <span class="aname ellipsis">
               <span v-if="a.favorite" class="star">★</span>
               <b v-if="a.note">{{ a.note }}</b>
-              <span class="mono" :class="{ dim: a.note }">{{ a.name }}</span>
+              <span v-if="a.title" class="ellipsis" :class="{ dim: a.note }" :title="`${a.text}\n${a.title}`">
+                <span v-if="a.speaker" class="dim">{{ a.speaker }}：</span>{{ a.text || a.title }}
+              </span>
+              <span v-else class="mono" :class="{ dim: a.note }">{{ a.name }}</span>
             </span>
             <span class="afolder dim ellipsis">{{ a.folder }}</span>
             <span class="atags">
@@ -256,7 +259,7 @@ const msg = useMessage()
 const PAGE = 120
 
 const kind = ref(localStorage.getItem('zzz.kind') || 'image')
-// 图片和视频各记各的种类
+// 图片、音频、视频各记各的种类
 const categories = ref({ image: localStorage.getItem('zzz.category') ?? 'ui', audio: '', video: '' })
 const category = computed({
   get: () => categories.value[kind.value],
@@ -265,9 +268,9 @@ const category = computed({
 const topic = ref('') // 当前种类的小类，如 story 或 story/C02a
 const activeTopic = computed(() => (category.value ? topic.value : ''))
 const roles = ref([])
-const role = ref('') // 只看某个角色的图
+const role = ref('') // 只看某个角色的图或语音
 const pickRole = ref(false)
-const activeRole = computed(() => (kind.value === 'image' ? role.value : ''))
+const activeRole = computed(() => (kind.value === 'video' ? '' : role.value))
 const roleName = computed(() => roles.value.find((r) => r.id === role.value)?.name)
 const merge = ref(localStorage.getItem('zzz.merge') !== '0')
 const qInput = ref('')
@@ -310,7 +313,7 @@ const scroller = ref(null)
 const sentinel = ref(null)
 
 const isAll = computed(() => !category.value && !activeRole.value && !fav.value && !tag.value && !newIn.value && !updatedIn.value)
-// 视频的种类由后端直接给出中文名
+// 视频和音频的种类由后端直接给出中文名
 const categoryList = computed(() => (kind.value === 'image' ? IMAGE_CATEGORIES
   : Object.keys(stats.value.categories || {}).map((c) => ({ value: c, label: c }))))
 const topicTree = computed(() => {
@@ -373,7 +376,7 @@ function setRole(id) {
   resetFilters()
   role.value = id
   // 先看这个角色的全部图，再按种类细看
-  category.value = id ? '' : 'ui'
+  category.value = id || kind.value !== 'image' ? '' : 'ui'
   topic.value = ''
   folder.value = ''
 }
@@ -424,7 +427,7 @@ async function loadStats() {
   try { stats.value = await api.get('/api/stats', { kind: kind.value, merge: merge.value, role: activeRole.value }) } catch {}
 }
 async function loadRoles() {
-  try { roles.value = await api.get('/api/roles') } catch {}
+  try { roles.value = await api.get('/api/roles', { kind: kind.value }) } catch {}
 }
 async function loadTags() {
   try { tags.value = await api.get('/api/tags', { kind: kind.value }) } catch {}
@@ -435,7 +438,7 @@ watch(qInput, (v) => { clearTimeout(qTimer); qTimer = setTimeout(() => (q.value 
 watch([kind, category, activeTopic, activeRole, merge, q, folder, tag, fav, newIn, updatedIn, showRemoved, sort], reload)
 watch(merge, (v) => { localStorage.setItem('zzz.merge', v ? '1' : '0'); loadStats() })
 watch(() => categories.value.image, (v) => localStorage.setItem('zzz.category', v))
-watch(kind, () => { loadStats(); loadTags() })
+watch(kind, () => { loadStats(); loadTags(); loadRoles() })
 watch(activeRole, loadStats)
 
 // ---- 选择
@@ -603,7 +606,7 @@ onMounted(async () => {
   observer.observe(sentinel.value)
 })
 const offJob = inject('onJobFinished')((j) => {
-  if (j.kind === 'unpack') { loadStats(); loadTags(); loadRoles(); reloadKey.value++; reload() }
+  if (j.kind === 'unpack' || j.kind === 'tools') { loadStats(); loadTags(); loadRoles(); reloadKey.value++; reload() }
 })
 onUnmounted(() => { observer?.disconnect(); offJob() })
 </script>
@@ -694,6 +697,7 @@ onUnmounted(() => { observer?.disconnect(); offJob() })
   align-items: center; gap: 12px; padding: 6px 10px; border-radius: 6px; cursor: pointer; background: var(--panel);
   border: 1px solid transparent; font-size: 13px;
 }
+.arow:not(.vrow) { grid-template-columns: 34px 18px minmax(140px, 5fr) minmax(90px, 1fr) minmax(0, 1fr) 70px; }
 .arow:hover { border-color: #f5c40066; }
 .arow.sel { border-color: var(--accent); background: #f5c40012; }
 .arow.playing { background: #f5c40020; }

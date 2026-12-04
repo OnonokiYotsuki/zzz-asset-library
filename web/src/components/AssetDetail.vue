@@ -5,7 +5,7 @@
         <div class="head">
           <n-button size="tiny" quaternary title="上一个（←）" @click="emit('step', -1)">‹</n-button>
           <n-button size="tiny" quaternary title="下一个（→）" @click="emit('step', 1)">›</n-button>
-          <span class="ellipsis" :title="a.name">{{ a.note || a.name }}</span>
+          <span class="ellipsis" :title="a.name">{{ a.note || a.title || a.name }}</span>
         </div>
       </template>
       <frame-player v-if="a.category === 'seq' && !sheet" :key="a.id" :asset="a" @sheet="sheet = true" @info="(v) => (anim = v)" @edited="refresh" />
@@ -80,7 +80,9 @@
       </div>
 
       <n-descriptions :column="1" label-placement="left" size="small" bordered class="desc">
-        <n-descriptions-item label="名称"><span class="mono">{{ a.name }}</span></n-descriptions-item>
+        <n-descriptions-item v-if="a.speaker" label="说话人">{{ a.speaker }}</n-descriptions-item>
+        <n-descriptions-item v-if="a.text" label="台词">{{ a.text }}</n-descriptions-item>
+        <n-descriptions-item label="名称"><span class="mono brk">{{ a.title || a.name }}</span></n-descriptions-item>
         <n-descriptions-item label="目录"><span class="mono brk">{{ a.folder || '（根目录）' }}</span></n-descriptions-item>
         <n-descriptions-item v-if="a.category" label="种类">{{ categoryLabel }}</n-descriptions-item>
         <n-descriptions-item v-if="a.kind !== 'audio'" label="尺寸">{{ a.width }} × {{ a.height }}</n-descriptions-item>

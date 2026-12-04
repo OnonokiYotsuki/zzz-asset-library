@@ -286,7 +286,7 @@ def test_install_buttons_have_backend(env):
     vue = (ROOT / "web/src/views/Settings.vue").read_text("utf-8")
     ids = {t for call in re.findall(r"install\(\[([^\]]*)\]\)", vue) for t in re.findall(r"'(\w+)'", call)}
     assert "ffmpeg" in ids
-    assert ids <= set(tools.TOOLS) | {"hoyo_usm"}
+    assert ids <= set(tools.TOOLS) | {"hoyo_usm", "voices"}
 
 
 def test_hoyo_usm_keys(env, monkeypatch):
@@ -467,7 +467,51 @@ def test_video_rules():
     }.items():
         folder, _, name = path.rpartition("/")
         assert videos.classify(folder, name + ".usm") == want, path
-    assert videos.rank("剧情", "其他") < videos.rank("教学", "角色/安比") < videos.rank("教学", "角色/艾莲") < videos.rank("教学", "战斗")
+    rank = videos.RULES.rank
+    assert rank("剧情", "其他") < rank("教学", "角色/安比") < rank("教学", "角色/艾莲") < rank("教学", "战斗")
+
+
+def test_voices(env):
+    """剧情语音：按名单补上原名、说话人和台词，纠正语言，按角色和台词筛选。"""
+    import gzip
+
+    from fastapi.testclient import TestClient
+    from zzzlib import voices
+    from zzzlib.app import app
+    from zzzlib.db import get_db
+
+    # 真实数据：文件名和游戏里的编号
+    path = "ex/VO_Galgame/Ver1_0/VO_Ellen/GalGame_Chapter120_Ellen_101_019.wem"
+    assert voices.wem_id("") == 0xCBF29CE484222325 - (1 << 64)
+    assert voices.wem_id("Chinese(PRC)/" + path) == voices.wem_id("chinese(prc)/" + path.lower())
+    assert voices.clean_text("{F#你好}{M#你好}<color=#FFF>！</color>{F#她}{M#他}") == "你好！她 / 他"
+    assert voices.pick_names([("Korean(KR)/ex/a.wem", "x", "Korean", "A"), ("Chinese(PRC)/ex/a.wem", "字", "Chinese", "A"), ("", "", "Chinese", "B")])         == [["ex/a.wem", "A", "字"]]
+
+    tmp, settings = env
+    s = settings.save({"library_dir": str(tmp / "lib")})
+    db = get_db(s.library_path)
+    with db.write() as c:
+        c.execute("INSERT INTO sources(id, key, kind) VALUES (1, 'Audio/Windows/Full/Cn/101.pck', 'pck')")
+        for i, (wem, bank, lang) in enumerate([
+            (voices.wem_id("chinese(prc)/" + path), None, "sfx"), (1 << 40, None, "sfx"), (5, 7, "sfx"), (6, 7, "chinese(prc)"),
+        ]):
+            c.execute("INSERT INTO assets(kind, uid, name, folder, source_id, wem_id, bank_id, lang) VALUES ('audio',?,?,'音效/101',1,?,?,?)",
+                      (f"a{i}", str(wem), wem, bank, lang))
+    voices.NAMES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    voices.NAMES_FILE.write_bytes(gzip.compress(json.dumps([[path, "ellen", "困了。"]]).encode()))
+    voices.rebuild(db)
+    cats = [(r["category"], r["topic"], r["lang"], r["folder"]) for r in db.query("SELECT * FROM assets ORDER BY uid")]
+    assert cats == [
+        ("剧情对话", "主线/Chapter120", "chinese(prc)", "中文/101"), ("其他语音", "没查到名字", "chinese(prc)", "中文/101"),
+        ("音效", "音效", "sfx", "音效/101"), ("其他语音", "战斗和角色", "chinese(prc)", "音效/101"),
+    ]
+    api = TestClient(app)
+    for params in ({"role": "1191"}, {"q": "困了"}, {"q": "Ellen_101"}):
+        r = api.get("/api/assets", params={"kind": "audio", **params}).json()
+        assert [(a["speaker"], a["text"]) for a in r["items"]] == [("艾莲", "困了。")], params
+    assert api.get("/api/assets/1").json()["export_name"] == "中文/101/GalGame_Chapter120_Ellen_101_019.wav"
+    assert list(api.get("/api/stats", params={"kind": "audio"}).json()["categories"]) == ["剧情对话", "其他语音", "音效"]
+    assert [x["id"] for x in api.get("/api/roles", params={"kind": "audio"}).json()] == ["1191"]
 
 
 def test_roles():

@@ -11,7 +11,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import category, videos
+from . import category, videos, voices
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -94,10 +94,13 @@ CREATE TABLE IF NOT EXISTS runs (
 # 后加的列：老数据库打开时自动补上
 MIGRATIONS = [
     ("assets", "duration", "REAL"),  # 视频时长（秒）
-    ("assets", "category", "TEXT"),  # 图片种类见 category.py，视频种类见 videos.py
+    ("assets", "category", "TEXT"),  # 图片种类见 category.py，视频见 videos.py，音频见 voices.py
     ("assets", "topic", "TEXT"),  # 种类下的小类，如 story/C02a
     ("assets", "group_id", "INTEGER"),  # 同一张图的不同版本共用代表图的 id，单独的图为空
-    ("assets", "role", "TEXT"),  # 是哪个角色的图，见 roles.py
+    ("assets", "role", "TEXT"),  # 是哪个角色的图或语音，见 roles.py
+    ("assets", "title", "TEXT"),  # 剧情语音的原文件名，见 voices.py
+    ("assets", "speaker", "TEXT"),  # 剧情语音的说话人代号
+    ("assets", "text", "TEXT"),  # 剧情语音的台词
     ("assets", "frames", "TEXT"),  # 序列帧的格子（JSON），见 media.frame_grid
     ("sources", "categories", "TEXT"),  # .blk 已导出过的图片种类（逗号分隔），空表示全部
 ]
@@ -121,6 +124,7 @@ class Database:
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_group ON assets(group_id) WHERE group_id IS NOT NULL")
         category.rebuild(self)
         videos.update(self)
+        voices.rebuild(self)
 
     def connect(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)

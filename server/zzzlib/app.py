@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, frames, gamefs, media, tools, unpack, videos
+from . import __version__, frames, gamefs, media, tools, unpack, videos, voices
 from . import settings as settings_mod
 from .category import CATEGORIES, TOPIC_ORDER
 from .db import get_db
@@ -82,7 +82,8 @@ def install_tools(data: dict = Body(...)):
     want = data.get("tools", [])
     ids = [t for t in want if t in tools.TOOLS]
     hoyo = "hoyo_usm" in want
-    if not ids and not hoyo:
+    names = "voices" in want
+    if not ids and not hoyo and not names:
         raise HTTPException(400, "没有选择工具")
 
     def run(j):
@@ -90,6 +91,8 @@ def install_tools(data: dict = Body(...)):
             tools.install(j, ids)
         if hoyo:
             tools.install_hoyo_usm(j)
+        if names:
+            voices.install(j, DB())
 
     try:
         job = jobs.start("tools", "安装工具", run)
@@ -183,7 +186,7 @@ def _tags_for(db, ids: list[int]) -> dict[int, list[dict]]:
 
 ASSET_FIELDS = (
     "id, kind, name, folder, ext, file, wem_id, bank_id, lang, size, width, height,"
-    " first_version, updated_version, removed, favorite, note, source_id, duration, category, topic, group_id, frames"
+    " first_version, updated_version, removed, favorite, note, source_id, duration, category, topic, group_id, frames, role, title, speaker, text"
 )
 
 
@@ -196,6 +199,7 @@ def _asset_dict(row) -> dict:
     a = dict(row)
     a["wem_id"] = _unsigned(a["wem_id"])
     a["bank_id"] = _unsigned(a["bank_id"])
+    a["speaker"] = voices.ROLE_NAMES.get(a["role"]) or a["speaker"]
     # 手动改过格子的序列帧，前端用它让缩略图的缓存失效
     saved = json.loads(a["frames"] or "{}")
     a["frames"] = "_".join(map(str, saved["grid"])) if saved.get("manual") else ""
@@ -217,8 +221,9 @@ def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category=""
     if q:
         for word in q.split():
             like = f"%{word}%"
-            where.append("(name LIKE ? OR folder LIKE ? OR note LIKE ?)")
-            params += [like, like, like]
+            cols = ["name", "folder", "note"] + (["title", "text"] if kind == "audio" else [])
+            where.append("(" + " OR ".join(f"{c} LIKE ?" for c in cols) + ")")
+            params += [like] * len(cols)
     if folder:
         where.append("(folder=? OR folder LIKE ?)")
         params += [folder, folder.rstrip("/") + "/%"]
@@ -255,14 +260,14 @@ SORTS = {
 
 
 def _order(kind: str, sort: str, topic: str = "", role: str = "") -> str:
+    if kind == "audio" and sort in ("folder", "name"):
+        # 有名字的按名字排；去掉说话人，同一段对话才会按先后顺序排在一起
+        return f"{'folder, ' if sort == 'folder' and not topic else ''}title IS NULL, replace(title, '_' || speaker || '_', '_') COLLATE NOCASE, wem_id"
     if role and not topic and sort == "folder":
         # 一个角色的图：先立绘、头像，再其他界面图，最后是贴图
         return "category<>'ui', topic<>'role/全身立绘', topic NOT LIKE 'role/%', category, topic, name COLLATE NOCASE, id"
     # 同一段剧情的图散在很多目录里，按名字排才是剧情顺序
-    order = SORTS["name"] if topic and sort == "folder" else SORTS.get(sort, SORTS["folder"])
-    if kind == "audio":
-        order = order.replace("name COLLATE NOCASE", "wem_id")
-    return order
+    return SORTS["name"] if topic and sort == "folder" else SORTS.get(sort, SORTS["folder"])
 
 
 @app.get("/api/assets")
@@ -362,11 +367,13 @@ def stats(kind: str = "image", merge: bool = False, role: str = ""):
         if r["topic"]:
             topics.setdefault(r["category"], {})[r["topic"]] = r["n"]
 
+    rules = {"video": videos.RULES, "audio": voices.RULES}.get(kind)
+
     def rank(cat: str, topic: str):
-        return videos.rank(cat, topic) if kind == "video" else _topic_rank(topic)
+        return rules.rank(cat, topic) if rules else _topic_rank(topic)
 
     topics = {cat: dict(sorted(t.items(), key=lambda x: rank(cat, x[0]))) for cat, t in topics.items()}
-    if kind == "video":  # 视频的种类直接按这个顺序显示
+    if rules:  # 视频和音频的种类直接按这个顺序显示
         categories = dict(sorted(categories.items(), key=lambda x: rank(x[0], next(iter(topics[x[0]])))))
     return {
         "counts": counts,
@@ -380,12 +387,12 @@ def stats(kind: str = "image", merge: bool = False, role: str = ""):
 
 
 @app.get("/api/roles")
-def list_roles():
-    """素材库里有图的角色，附一张头像。"""
+def list_roles(kind: str = "image"):
+    """素材库里有图（或语音）的角色，附一张头像。"""
     db = DB()
     counts = {r["role"]: r["n"] for r in db.query(
-        "SELECT role, COUNT(*) n FROM assets WHERE role IS NOT NULL AND kind='image' AND removed=0"
-        " AND (group_id IS NULL OR group_id=id) GROUP BY role"
+        "SELECT role, COUNT(*) n FROM assets WHERE role IS NOT NULL AND kind=? AND removed=0"
+        " AND (group_id IS NULL OR group_id=id) GROUP BY role", (kind,)
     )}
     icons = {r["name"]: {"id": r["id"], "size": r["size"]} for r in db.query(
         "SELECT name, id, size FROM assets WHERE role IS NOT NULL AND kind='image' AND removed=0"

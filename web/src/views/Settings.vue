@@ -66,6 +66,11 @@
         </n-space>
         <p class="dim small">安装 hoyo-usm 需要电脑上装有 git，会通过 pip 装进本程序自己的 Python 环境。</p>
 
+        <n-button @click="install(['voices'])" :disabled="jobRunning">下载语音名单</n-button>
+        <p class="dim small">
+          给剧情语音补上说话人、章节和台词，约 30 MB。名单来自公开的<a href="https://huggingface.co/datasets/simon3000/zenless-voice" target="_blank">语音数据集</a>，游戏更新后过一阵再下载一次，就能认出新语音。
+        </p>
+
         <n-space>
           <n-button @click="install(['animestudio', 'vgmstream'])" :disabled="jobRunning">一键下载两个工具</n-button>
           <n-button @click="install(['animestudio'])" :disabled="jobRunning" quaternary>只下载 AnimeStudio</n-button>

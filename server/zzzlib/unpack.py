@@ -14,7 +14,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 
-from . import akpk, category, gamefs, usm, videos
+from . import akpk, category, gamefs, usm, videos, voices
 from .db import Database, get_db
 from .jobs import Job
 from .settings import Settings
@@ -444,6 +444,7 @@ def run_audio(job: Job, settings: Settings, db: Database, data_dir: Path, versio
             )
         job.step(src["key"])
     stats["removed"] += mark_orphans_removed(db, "audio")
+    voices.update(db)
 
 
 # ---------------------------------------------------------------- 视频
