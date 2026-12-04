@@ -282,6 +282,19 @@ def test_audio_64bit_id(env):
     assert detail["wem_id"] == wem_id and detail["export_name"].endswith(f"/{wem_id}.wav")
 
 
+def test_wide_thumbnail(env):
+    """横图在列表里铺得很宽，缩略图不能只有 320 宽。"""
+    from PIL import Image
+    from zzzlib import media
+
+    tmp, settings = env
+    settings.save({"library_dir": str(tmp / "lib")})
+    (tmp / "lib/assets").mkdir(parents=True)
+    Image.new("RGB", (3440, 1080)).save(tmp / "lib/assets/a.png")
+    sizes = [Image.open(media.thumbnail(settings.load(), {"id": 1, "file": "a.png"}, wide=w)).size for w in (False, True)]
+    assert sizes == [(320, 100), (1019, 320)]
+
+
 def test_clear_cache(env, monkeypatch):
     """只清理选中的缓存，不碰素材和数据库。"""
     from fastapi.testclient import TestClient

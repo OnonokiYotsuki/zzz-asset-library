@@ -3,7 +3,7 @@
     <button class="main" :aria-label="titleOf(a)" @click="go">
       <template v-if="a.kind === 'video'"><video-thumb :asset="a" /><span class="time"><ico i="play" :s="11" />{{ formatDuration(a.duration) }}</span></template>
       <model-thumb v-else-if="a.model" :asset="a" />
-      <img v-else v-tone :src="cardUrl(a)" loading="lazy" draggable="false" alt="" :style="size" />
+      <img v-else v-tone :src="cardUrl(a)" @error.once="$event.target.src = thumbUrl(a)" loading="lazy" draggable="false" alt="" :style="size" />
     </button>
     <button class="mark pick" :aria-pressed="picked.has(a.id)" title="选中（Shift 连选）" @click="pick(a, list, $event)"><ico i="check" :s="16" /></button>
     <button class="mark fav" :aria-pressed="!!a.favorite" title="收藏" @click="toggleFav(a)"><ico i="star" :s="16" /></button>
@@ -14,7 +14,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { cardUrl, formatDuration, titleOf } from '../api'
+import { cardUrl, formatDuration, thumbUrl, titleOf } from '../api'
 import { pick, picked, toggleFav } from '../store'
 import { Ico, vTone } from '../ui'
 import ModelThumb from './ModelThumb.vue'
@@ -39,7 +39,7 @@ function go(e) {
 .main :deep(img) { width: 100%; height: 100%; object-fit: contain; }
 .main[data-tone=dark] { background: #2c2c2c; }
 .main[data-tone=light] { background: #dcdcdc; }
-.main[data-tone=full] { background: #1a1a1a; }
+.main[data-tone=full] { background: none; }
 .removed { opacity: .45; }
 .time { position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 12px; background: #111; color: #fff; font: 13px/1.2 var(--num); }
 .time .ico { color: var(--lime); }

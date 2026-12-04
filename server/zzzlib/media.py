@@ -60,18 +60,19 @@ def clear_cache(settings: Settings, keys: list[str]) -> None:
                 pass
 
 
-def thumbnail(settings: Settings, asset) -> Path:
+def thumbnail(settings: Settings, asset, wide: bool = False) -> Path:
+    """wide：给列表里铺得很宽的横图用，只限制高度，拉宽了也不糊。"""
     src = settings.library_path / "assets" / asset["file"]
     if not src.is_file():
         raise MediaError("图片文件不存在，可能需要重新解包")
-    out = settings.library_path / "cache" / "thumbs" / f"{asset['id']}.webp"
+    out = settings.library_path / "cache" / "thumbs" / f"{asset['id']}{'_wide' if wide else ''}.webp"
     if out.is_file() and out.stat().st_mtime >= src.stat().st_mtime:
         return out
     from PIL import Image
 
     out.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(src) as im:
-        im.thumbnail((THUMB_SIZE, THUMB_SIZE))
+        im.thumbnail((2048 if wide else THUMB_SIZE, THUMB_SIZE))
         if im.mode not in ("RGB", "RGBA"):
             im = im.convert("RGBA")
         im.save(out, "WEBP", quality=82, method=4)

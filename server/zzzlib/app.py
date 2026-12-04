@@ -499,6 +499,15 @@ def asset_thumb(asset_id: int):
     return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
 
 
+@app.get("/api/assets/{asset_id}/wide")
+def asset_wide(asset_id: int):
+    """横图的清晰缩略图。"""
+    a = _get_asset(asset_id)
+    if a["kind"] != "image":
+        raise HTTPException(400, "只有图片有这种缩略图")
+    return FileResponse(media.thumbnail(S(), a, wide=True), headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
 def _get_frames_asset(asset_id: int):
     a = _get_asset(asset_id)
     if a["category"] != "seq":

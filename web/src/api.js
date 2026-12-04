@@ -114,8 +114,9 @@ export const modelThumbs = reactive({})
 
 // 缩略图长期缓存，图片更新后大小会变，网址也跟着变
 export const thumbUrl = (a) => `/api/assets/${a.id}/thumb${a.size ? `?v=${a.size}` : ''}`
-// 列表里的序列帧直接播放；手动改过格子后 frames 会变。f2 对应 frames.py 的 VERSION，一起改，免得浏览器一直用旧动图
-export const cardUrl = (a) => (a.category === 'seq' ? `/api/assets/${a.id}/play?v=${a.size}_${a.frames}_f2` : thumbUrl(a))
+// 列表里的横图铺得宽，用更清晰的缩略图；序列帧直接播放；手动改过格子后 frames 会变。f2 对应 frames.py 的 VERSION，一起改，免得浏览器一直用旧动图
+export const cardUrl = (a) => (a.category === 'seq' ? `/api/assets/${a.id}/play?v=${a.size}_${a.frames}_f2`
+  : a.width > 320 && a.width > a.height * 1.5 ? `/api/assets/${a.id}/wide?v=${a.size}` : thumbUrl(a))
 
 export const num = (v) => (v || 0).toLocaleString('en-US')
 export const fileUrl = (id) => `/api/assets/${id}/file`
