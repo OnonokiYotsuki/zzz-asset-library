@@ -161,7 +161,9 @@ const categoryLabel = computed(() => {
 const isCurrent = (v) => ['name', 'width', 'height', 'size'].every((k) => v[k] === a.value[k])
 function versionLabel(v) {
   if (a.value.category === 'ui') {
-    return v.folder.includes('/Texture2D/') ? '带透明边的原图' : v.folder.includes('/Sprite/') ? '裁好的图' : ''
+    const part = v.name.match(/^Mindscape_\d{4}_(.+)\.png$/)?.[1] // 意象影画是几张不同的图，标上编号
+    const cut = v.folder.includes('/Texture2D/') ? '带透明边的原图' : v.folder.includes('/Sprite/') ? '裁好的图' : ''
+    return [part, cut].filter(Boolean).join(' · ')
   }
   // 序列帧显示名字里不同的部分，如 BagBig
   const names = a.value.versions.map((x) => x.name.replace(/\.png$/, ''))

@@ -644,6 +644,20 @@ def test_frames(env, monkeypatch):
     assert "ffmpeg" in c.get(url + "/video?fps=15").json()["detail"]
 
 
+def test_mindscape_groups():
+    from zzzlib.category import find_groups
+
+    def row(i, name, folder="x/Sprite/1", source=1, w=1786, h=834):
+        return {"id": i, "name": name, "folder": folder, "source_id": source, "width": w, "height": h}
+
+    rows = [
+        row(1, "Mindscape_1011_1.png", source=2, w=2500), row(2, "Mindscape_1011_2.png"), row(3, "Mindscape_1011_3.png"),
+        row(4, "Mindscape_1011_3.png", "x/Texture2D/1", w=2580, h=1080), row(5, "Mindscape_1021_3.png"), row(6, "Mindscape_Bg_1.png"),
+    ]
+    groups = find_groups(rows)
+    assert list(groups) == [3] and sorted(groups[3]) == [1, 2, 3, 4]
+
+
 def test_merge_versions(env, monkeypatch):
     """同一张图的不同版本合成一张；重新解包后重算；旧素材库自动归类。"""
     tmp, settings = env

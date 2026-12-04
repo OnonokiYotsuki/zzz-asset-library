@@ -20,7 +20,7 @@ CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
 ALL = frozenset(CATEGORIES)
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
-RULES_VERSION = "9"
+RULES_VERSION = "10"
 
 # 按顺序匹配，先命中先算。这些正则也会传给 AnimeStudio（.NET），只用两边通用的写法
 NAME_RULES = [
@@ -161,6 +161,7 @@ _topics = [t for rules in TOPIC_RULES.values() for t, _ in rules if t not in _la
 TOPIC_ORDER = {topic: i for i, topic in enumerate(dict.fromkeys(["角色", *_topics, *_last]))}
 SHARED_TOPICS = {"role", "collect", "weapon"}  # 这些名字很独特，不同来源文件里同名的也是同一张图
 _size_word = re.compile(r"_?([Bb]ig|[Ss]mall)(?=\d*(_\d+)?$|_[SABC]$)")
+_mindscape = re.compile(r"^(Mindscape_\d{4})_(?:\w+_)?\d$")  # 同一角色的三张意象影画，有的还带背景图
 # 序列帧的版本：藏品的背包图、待机、无背景、展示动画，首领的 Big / Small，空洞电视的 Mini
 _seq_version = re.compile(r"(?<=^Zenkov_Collection_\d{3})(_0)?_(Bag|Idle|Pro).*$|_?(Big|Small|Mini)$")
 
@@ -198,7 +199,7 @@ def topic_of(name: str, cat: str = "ui") -> str:
 def find_groups(rows) -> dict[int, list[int]]:
     """同一张图的不同版本：{代表图 id: [全部 id]}，rows 是普通图片。
 
-    两种情况：Sprite 和它的 Texture2D 原图；名字只差 Big / Small、长宽比也接近的图。
+    三种情况：Sprite 和它的 Texture2D 原图；名字只差 Big / Small、长宽比也接近的图；同一角色的意象影画。
     """
     by_name: dict = defaultdict(list)
     for r in rows:
@@ -209,13 +210,15 @@ def find_groups(rows) -> dict[int, list[int]]:
         pair = len(same) == 2 and _sprite_folder.search(same[0]["folder"]) and not _sprite_folder.search(same[1]["folder"])
         if len(same) == 1 or pair:  # 其他重名的是不同的图
             shared = topic_of(name).split("/")[0] in SHARED_TOPICS
-            by_base[None if shared else source, _size_word.sub("", name)].append((same[0], same))
+            by_base[None if shared else source, _mindscape.sub(r"\1", _size_word.sub("", name))].append((same[0], same))
     out: dict = defaultdict(list)
     for images in by_base.values():
-        images.sort(key=lambda x: -_area(x[0]))
+        mindscape = bool(_mindscape.match(stem(images[0][0]["name"])))
+        # 意象影画前两张是单色的，用彩色的第 3 张当代表图
+        images.sort(key=lambda x: (mindscape and not stem(x[0]["name"]).endswith("_3"), -_area(x[0])))
         cover = images[0][0]
         for image, same in images:
-            key = cover if _similar_shape(image, cover) else image
+            key = cover if mindscape or _similar_shape(image, cover) else image
             out[key["id"]] += [r["id"] for r in same]
     return {k: v for k, v in out.items() if len(v) > 1}
 

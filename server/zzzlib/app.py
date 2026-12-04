@@ -426,7 +426,8 @@ def get_asset(asset_id: int):
         dict(r)
         for r in db.query(
             "SELECT MIN(id) id, name, folder, width, height, size FROM assets WHERE group_id=? AND removed=0"
-            " GROUP BY name, width, height, size ORDER BY width*height DESC, id",
+            " GROUP BY name, width, height, size"
+            " ORDER BY CASE topic WHEN 'role/意象影画' THEN name END DESC, width*height DESC, id",
             (a["group_id"],),
         )
     ]

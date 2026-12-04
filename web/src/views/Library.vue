@@ -149,7 +149,7 @@
             <div class="thumb checker">
               <img :src="cardUrl(a)" loading="lazy" :alt="a.name" :class="{ seq: a.category === 'seq' }" />
               <span v-if="a.favorite" class="fav">★</span>
-              <span v-if="a.sizes > 1" class="sizes">{{ a.sizes }} {{ a.category === 'seq' ? '个版本' : '种大小' }}</span>
+              <span v-if="a.sizes > 1" class="sizes">{{ a.sizes }} {{ a.category === 'seq' ? '个版本' : a.topic === 'role/意象影画' ? '张' : '种大小' }}</span>
               <span v-if="selectMode || selected.size" class="check">{{ selected.has(a.id) ? '✓' : '' }}</span>
             </div>
             <div class="meta">
