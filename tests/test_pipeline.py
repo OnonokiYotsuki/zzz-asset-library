@@ -224,6 +224,18 @@ def test_api(env):
     assert c.get(f"/api/assets/{vid_id}/file", params={"raw": True}).content[:4] == b"CRID"
     res = c.post("/api/export/folder", json={"ids": [vid_id]}).json()
     assert res["ok"] == 1 and (tmp / "out" / "HD/Gacha/Gacha_Test.mp4").is_file()
+    # 缺密钥时说明原因，而不是显示工具的原始输出
+    from zzzlib import media
+    from zzzlib.db import get_db
+
+    with pytest.raises(media.MediaError, match="密钥库"):
+        db = get_db(tmp / "lib")
+        usm = media.video_file(settings.load(), db, db.one("SELECT * FROM assets WHERE id=?", (vid_id,)))
+        shutil.copy(usm, usm.with_name("NoKey.usm"))
+        with db.write() as w:
+            w.execute("UPDATE sources SET key=replace(key, 'Gacha_Test', 'NoKey') WHERE kind='usm'")
+            w.execute("UPDATE assets SET size=size+1 WHERE id=?", (vid_id,))
+        media.video_playable(settings.load(), db, db.one("SELECT * FROM assets WHERE id=?", (vid_id,)))
     st = c.get("/api/stats").json()
     assert st["counts"]["image"] == 2 and st["baseline"] == "3.4.0"
 

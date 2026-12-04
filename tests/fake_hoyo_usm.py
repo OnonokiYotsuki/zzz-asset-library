@@ -13,4 +13,7 @@ src = Path(next(a for a in args if a.endswith(".usm")))
 if "Missing" in src.name:
     print("错误：缺 key", file=sys.stderr)
     sys.exit(1)
+if "NoKey" in src.name:
+    (out / "_export_log_zzz.json").write_text('{"results": [{"msg": "缺密钥"}]}', "utf-8")
+    sys.exit(0)
 (out / (src.stem + ".mp4")).write_bytes(b"\x00\x00\x00\x18ftypmp42fake")

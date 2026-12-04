@@ -235,8 +235,10 @@ def video_playable(settings: Settings, db: Database, asset) -> Path:
                 text = (r.stdout + r.stderr).decode("utf-8", "replace").strip().splitlines()
                 tail = [ln for ln in text if ln.strip()][-3:]
                 msg = " / ".join(tail) or f"退出码 {r.returncode}"
-                if "key" in msg.lower() or "密钥" in msg:
-                    msg += "（可能是新版本视频，hoyo-usm 的密钥库还没收录，可以等它更新）"
+                for log in Path(td).rglob("_export_log*.json"):  # 具体原因写在日志里
+                    msg = json.loads(log.read_text("utf-8"))["results"][0]["msg"] or msg
+                if "key" in msg.lower() or "密钥" in msg or "验收未通过" in msg:
+                    raise MediaError("这个视频暂时解不开：hoyo-usm 的密钥库里没有它的密钥，或密钥不对。等密钥库更新后，到设置里重新点“安装 hoyo-usm”")
                 raise MediaError("视频转换失败：" + msg[-400:])
             shutil.move(str(made[0]), str(out))
     return out
