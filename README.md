@@ -25,9 +25,9 @@
 1. 双击 `start.bat`。第一次会自动装好依赖，然后在浏览器打开 <http://127.0.0.1:8765>。
 2. 进入 **设置**：
    - 填游戏目录，例如 `E:\SteamLibrary\steamapps\common\Zenless Zone Zero`（启动器目录、游戏目录或 `ZenlessZoneZero_Data` 都可以）。
-   - 点 **一键下载两个工具**，会把 AnimeStudio 和 vgmstream 下载到 `tools/`。
+   - 在“工具”里点 **下载缺少的**，会把解包和播放要用的工具都下载好（视频用的 hoyo-usm 需要电脑上有 git，没有的话单独装 AnimeStudio 和 vgmstream 就行）。
    - AnimeStudio 需要 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)，检测提示缺少时安装一下。
-   - 点 **保存并检测**，几项都显示 ✓ 就可以了。
+   - 点左边的 **保存改动**，没有红色提示就可以了。
 3. 进入 **解包**，勾选图片 / 音频，点 **开始解包**。
    - 音频几分钟就能建好索引。
    - 图片第一次要处理约 1 万个 `.blk` 文件，比较久。只想要 UI、头像、图标的话，可以在设置里填“只解包这些路径”，例如 `NapResources/UI`。

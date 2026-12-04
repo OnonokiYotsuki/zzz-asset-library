@@ -1,225 +1,198 @@
 <template>
-  <div class="page">
-    <header class="page-head">
-      <h2>设置</h2>
-      <p>
-        所有路径都在这里改。素材库只记录相对路径，换了游戏安装位置或把素材库搬到别的盘，改这里的路径就行，不用重新解包，标签和收藏都会保留。
-        相对路径以程序所在文件夹为基准。
-      </p>
-    </header>
+  <side-page>
+    <template #side>
+      <h1>设置</h1>
+      <nav>
+        <button v-for="s in SECTIONS" :key="s.id" @click="go(s.id)">{{ s.name }}<i v-if="check && bad(s.keys)" :title="`${bad(s.keys)} 项不可用`">{{ bad(s.keys) }}</i></button>
+      </nav>
+      <button class="btn save" :disabled="!dirty || saving" @click="save">{{ saving ? '保存中' : dirty ? '保存改动' : '已保存' }}</button>
+    </template>
 
-    <n-card v-if="form" size="small" class="card">
-      <n-form label-placement="top">
-        <n-form-item label="游戏目录">
-          <n-input v-model:value="form.game_dir" placeholder="例如 E:\SteamLibrary\steamapps\common\Zenless Zone Zero" />
-          <template #feedback>
-            <span class="dim">启动器目录、游戏目录或 ZenlessZoneZero_Data 都可以，会自动找到数据目录。</span>
-            <Status :s="check?.game" />
-          </template>
-        </n-form-item>
+    <div ref="sheet" class="sheet">
+      <template v-if="form">
+        <section id="dirs" class="card">
+          <h2>文件夹</h2>
+          <label v-for="d in DIRS" :key="d.key">
+            <b>{{ d.name }}</b>
+            <span class="line"><n-input v-model:value="form[d.key]" :placeholder="d.example" /><button v-if="d.open" class="plain" @click.prevent="openExport">打开</button></span>
+            <small>{{ d.tip }}</small>
+            <small v-if="check && !check[d.check].ok" class="bad">{{ check[d.check].message }}</small>
+          </label>
+          <p class="dim">换了游戏位置或把素材库搬到别的盘，改这里就行，不用重新解包，标签和收藏都会保留。</p>
+        </section>
 
-        <n-form-item label="素材库目录">
-          <n-input v-model:value="form.library_dir" placeholder="library" />
-          <template #feedback>
-            <span class="dim">存放数据库、解包出的图片和缓存。图片全部解包后可能占用十几 GB。</span>
-            <Status :s="check?.library" />
-          </template>
-        </n-form-item>
+        <section id="tools" class="card">
+          <h2>工具 <button v-if="missing.length" class="btn lime" :disabled="jobRunning" @click="install(missing)">下载缺少的 {{ missing.length }} 个</button></h2>
+          <div v-if="toolJob" class="job" :class="toolJob.status">
+            <b>{{ toolJob.status === 'done' ? '安装完成' : toolJob.status === 'error' ? toolJob.log.at(-2) : toolJob.phase }}</b>
+            <span v-if="jobRunning && toolJob.total">{{ formatSize(toolJob.done) }} / {{ formatSize(toolJob.total) }}</span>
+          </div>
+          <div v-for="t in TOOLS" :key="t.id" class="tool">
+            <i :class="{ ok: check?.[t.id]?.ok, no: check && t.field && !check[t.id].ok }"><ico :i="!t.field ? 'audio' : check && !check[t.id].ok ? 'x' : check ? 'check' : 'more'" :s="16" /></i>
+            <div>
+              <b>{{ t.name }}</b><span>{{ t.use }}</span>
+              <small v-if="t.tip">{{ t.tip }}<a v-if="t.link" :href="t.link[1]" target="_blank">{{ t.link[0] }}</a></small>
+              <small v-if="check && t.field && !check[t.id].ok" class="bad">{{ check[t.id].message || '不可用' }}</small>
+              <n-input v-if="paths && t.field" v-model:value="form[t.field]" size="small" :aria-label="`${t.name} 路径`" placeholder="程序路径" />
+            </div>
+            <button class="plain" :disabled="jobRunning" @click="install([t.id])">{{ !t.field ? '下载' : check?.[t.id]?.ok ? '更新' : '安装' }}</button>
+          </div>
+          <div class="foot"><button class="plain" :aria-pressed="paths" @click="paths = !paths">自己指定路径</button><button class="plain" @click="loadCheck">重新检测</button></div>
+        </section>
 
-        <n-form-item label="导出目录">
-          <n-input v-model:value="form.export_dir" placeholder="exports" />
-          <template #feedback>
-            <span class="dim">“导出到文件夹”会把素材按目录结构复制到这里。</span>
-            <n-button text size="tiny" type="primary" @click="openExport">打开</n-button>
-          </template>
-        </n-form-item>
+        <section id="unpack" class="card">
+          <h2>解包选项</h2>
+          <div class="cols">
+            <label><b>同时处理的文件数</b><n-input-number v-model:value="form.workers" :min="1" :max="32" /><small>越大越快，也越占电脑</small></label>
+            <label><b>游戏版本</b><n-input v-model:value="form.version_label" :placeholder="check?.version || ''" /><small>留空就自动识别</small></label>
+            <label><b>图片来源</b><n-select v-model:value="form.image_types" multiple :options="TYPES" /><small>Texture2D 是完整贴图，Sprite 是裁好的小图</small></label>
+          </div>
+          <label><b>只解包这些路径</b><n-input v-model:value="form.container_filter" placeholder="NapResources/UI" /><small>留空就是全部，支持正则。改了之后到解包页点“全部重新解包”生效。</small></label>
+        </section>
+      </template>
 
-        <n-divider />
-
-        <n-form-item label="AnimeStudio CLI 路径（解包图片用）">
-          <n-input v-model:value="form.animestudio_cli" />
-          <template #feedback>
-            <Status :s="check?.animestudio" />
-            <span class="dim">需要 <a href="https://dotnet.microsoft.com/download/dotnet/10.0" target="_blank">.NET 10 Desktop Runtime</a>。</span>
-          </template>
-        </n-form-item>
-
-        <n-form-item label="vgmstream CLI 路径（播放和导出音频用）">
-          <n-input v-model:value="form.vgmstream_cli" />
-          <template #feedback><Status :s="check?.vgmstream" /></template>
-        </n-form-item>
-
-        <n-form-item label="hoyo-usm（可选，解密播放视频用）">
-          <n-input v-model:value="form.hoyo_usm" placeholder="留空表示不启用；可填 hoyo-usm 的 exe 路径或命令名" />
-          <template #feedback>
-            <Status :s="check?.hoyo_usm" />
-            <span class="dim">第三方开源工具 <a href="https://github.com/Furina1027/hoyo-usm" target="_blank">hoyo-usm</a>，自带社区维护的视频密钥库。新版本视频要等它更新密钥库后才能解。</span>
-          </template>
-        </n-form-item>
-
-        <n-form-item label="ffmpeg 路径（转换视频、下载序列帧视频时需要）">
-          <n-input v-model:value="form.ffmpeg" />
-          <template #feedback><Status :s="check?.ffmpeg" /></template>
-        </n-form-item>
-
-        <n-space>
-          <n-button @click="install(['hoyo_usm'])" :disabled="jobRunning">安装 hoyo-usm</n-button>
-          <n-button @click="install(['ffmpeg'])" :disabled="jobRunning">下载 ffmpeg</n-button>
-        </n-space>
-        <p class="dim small">安装 hoyo-usm 需要电脑上装有 git，会通过 pip 装进本程序自己的 Python 环境。</p>
-
-        <n-button @click="install(['voices'])" :disabled="jobRunning">下载语音名单</n-button>
-        <p class="dim small">
-          给剧情语音补上说话人、章节和台词，约 30 MB。名单来自公开的<a href="https://huggingface.co/datasets/simon3000/zenless-voice" target="_blank">语音数据集</a>，游戏更新后过一阵再下载一次，就能认出新语音。
-        </p>
-
-        <n-space>
-          <n-button @click="install(['animestudio', 'vgmstream'])" :disabled="jobRunning">一键下载两个工具</n-button>
-          <n-button @click="install(['animestudio'])" :disabled="jobRunning" quaternary>只下载 AnimeStudio</n-button>
-          <n-button @click="install(['vgmstream'])" :disabled="jobRunning" quaternary>只下载 vgmstream</n-button>
-        </n-space>
-        <p class="dim small">
-          工具会下载到程序目录的 tools 文件夹。AnimeStudio 来自其 GitHub 自动构建，游戏更新后如果解包失败，重新下载一次通常就能解决。
-        </p>
-        <div v-if="toolJob" class="small">
-          {{ toolJob.phase }}
-          <span v-if="toolJob.status === 'running' && toolJob.total">{{ (toolJob.done / 1048576).toFixed(1) }} / {{ (toolJob.total / 1048576).toFixed(1) }} MB</span>
-          <span v-else-if="toolJob.status === 'done'" class="ok">完成</span>
-          <span v-else-if="toolJob.status === 'error'" class="bad">{{ toolJob.log[toolJob.log.length - 2] }}</span>
+      <section v-if="cache" id="cache" class="card">
+        <h2>缓存 <strong>{{ formatSize(cacheSize) }}</strong>
+          <button class="btn" :disabled="!cacheSize || jobRunning || !!clearing" @click="clearCache(cache.map((c) => c.key), 'all')">{{ clearing === 'all' ? '清理中' : '全部清理' }}</button>
+        </h2>
+        <div class="caches">
+          <div v-for="c in cache" :key="c.key">
+            <b>{{ c.name }}</b>
+            <strong>{{ c.files ? formatSize(c.size) : '空' }}</strong>
+            <button class="plain" :disabled="!c.files || jobRunning || !!clearing" @click="clearCache([c.key], c.key)">{{ clearing === c.key ? '清理中' : '清理' }}</button>
+          </div>
         </div>
-
-        <n-divider />
-
-        <n-grid :cols="3" :x-gap="16">
-          <n-gi>
-            <n-form-item label="同时解包的进程数">
-              <n-input-number v-model:value="form.workers" :min="1" :max="32" />
-            </n-form-item>
-          </n-gi>
-          <n-gi>
-            <n-form-item label="版本号（留空自动识别）">
-              <n-input v-model:value="form.version_label" :placeholder="check?.version || ''" />
-            </n-form-item>
-          </n-gi>
-          <n-gi>
-            <n-form-item label="要解包的图片类型">
-              <n-select v-model:value="form.image_types" multiple :options="typeOptions" />
-            </n-form-item>
-          </n-gi>
-        </n-grid>
-        <n-form-item label="只解包这些路径（正则，可选）">
-          <n-input v-model:value="form.container_filter" placeholder="例如 NapResources/UI  （留空表示全部）" />
-          <template #feedback><span class="dim">只想要 UI、立绘、图标时可以填，能减少解包时间和磁盘占用。改了之后到“解包”页点“全部重新解包”生效。</span></template>
-        </n-form-item>
-      </n-form>
-
-      <n-space class="mt">
-        <n-button type="primary" @click="save" :loading="saving">保存并检测</n-button>
-        <n-button @click="loadCheck">重新检测</n-button>
-      </n-space>
-    </n-card>
-
-    <n-card v-if="cache" size="small" class="card" title="缓存">
-      <p class="dim small hint">浏览和下载时生成的文件，删掉后用到时会重新生成，不影响素材、标签和收藏。</p>
-      <div v-for="c in cache" :key="c.key" class="cache">
-        <span>{{ c.name }}</span>
-        <span class="dim">{{ c.files ? `${formatSize(c.size)}，${c.files} 个文件` : '空' }}</span>
-        <n-button size="tiny" :disabled="!c.files || jobRunning || !!clearing" :loading="clearing === c.key" @click="clearCache([c.key], c.key)">清理</n-button>
-      </div>
-      <n-button class="mt" size="small" :disabled="!cacheSize || jobRunning || !!clearing" :loading="clearing === 'all'" @click="clearCache(cache.map((c) => c.key), 'all')">
-        全部清理{{ cacheSize ? `（${formatSize(cacheSize)}）` : '' }}
-      </n-button>
-    </n-card>
-  </div>
+        <p class="dim">删掉后用到时会重新生成，不影响素材、标签和收藏。</p>
+      </section>
+    </div>
+  </side-page>
 </template>
 
 <script setup>
-import { computed, defineComponent, h, inject, onMounted, ref, watch } from 'vue'
-import {
-  NButton, NCard, NDivider, NForm, NFormItem, NGi, NGrid, NInput, NInputNumber, NSelect, NSpace, useMessage,
-} from 'naive-ui'
+import { computed, inject, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
+import { NInput, NInputNumber, NSelect } from 'naive-ui'
 import { api, formatSize } from '../api'
+import { msg } from '../store'
+import { Ico } from '../ui'
+import SidePage from '../components/SidePage.vue'
 
-const Status = defineComponent({
-  props: { s: Object },
-  setup: (p) => () => p.s ? h('div', { class: p.s.ok ? 'ok' : 'bad' }, (p.s.ok ? '✓ ' : '✕ ') + (p.s.message || '不可用')) : null,
-})
+const DIRS = [
+  { key: 'game_dir', check: 'game', name: '游戏', example: 'E:\\SteamLibrary\\steamapps\\common\\Zenless Zone Zero', tip: '启动器目录或游戏目录都可以，会自动找到数据' },
+  { key: 'library_dir', check: 'library', name: '素材库', example: 'library', tip: '存放解包出的图片、数据库和缓存，可能占用几十 GB' },
+  { key: 'export_dir', check: 'export', name: '导出', example: 'exports', tip: '导出的素材会放到这里', open: true },
+]
+const TOOLS = [
+  { id: 'animestudio', field: 'animestudio_cli', name: 'AnimeStudio', use: '解包图片和模型', tip: '游戏更新后解包失败，更新一次通常就好。需要 ', link: ['.NET 10 Desktop Runtime', 'https://dotnet.microsoft.com/download/dotnet/10.0'] },
+  { id: 'vgmstream', field: 'vgmstream_cli', name: 'vgmstream', use: '播放和导出音频' },
+  { id: 'hoyo_usm', field: 'hoyo_usm', name: 'hoyo-usm', use: '播放和导出视频', tip: '新版本的视频解不开时，过一阵再更新。安装需要 git，来自 ', link: ['GitHub', 'https://github.com/Furina1027/hoyo-usm'] },
+  { id: 'ffmpeg', field: 'ffmpeg', name: 'ffmpeg', use: '转换视频、截取封面' },
+  { id: 'voices', name: '语音名单', use: '给语音补上说话人和台词', tip: '约 30 MB，游戏更新后过一阵再下载一次。来自公开的', link: ['语音数据集', 'https://huggingface.co/datasets/simon3000/zenless-voice'] },
+]
+const SECTIONS = [
+  { id: 'dirs', name: '文件夹', keys: DIRS.map((d) => d.check) }, { id: 'tools', name: '工具', keys: TOOLS.filter((t) => t.field).map((t) => t.id) },
+  { id: 'unpack', name: '解包选项', keys: [] }, { id: 'cache', name: '缓存', keys: [] },
+]
+const TYPES = ['Texture2D', 'Sprite'].map((v) => ({ label: v, value: v }))
 
-const msg = useMessage()
 const job = inject('job')
 const form = ref(null)
+const saved = ref('')
 const check = ref(null)
 const saving = ref(false)
-const typeOptions = ['Texture2D', 'Sprite'].map((v) => ({ label: v, value: v }))
+const paths = ref(false)
+const sheet = ref(null)
 const jobRunning = computed(() => job.value?.status === 'running')
 const toolJob = computed(() => (job.value?.kind === 'tools' ? job.value : null))
+const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== saved.value)
+const bad = (keys) => keys.filter((k) => !check.value[k].ok).length
+const missing = computed(() => (check.value ? SECTIONS[1].keys.filter((k) => !check.value[k].ok) : []))
+const go = (id) => sheet.value.querySelector(`#${id}`)?.scrollIntoView({ behavior: 'smooth' })
 
+async function work(fn) {
+  try { await fn() } catch (e) { msg.error(e.message) }
+}
+function fill(data) {
+  form.value = data
+  saved.value = JSON.stringify(data)
+}
+const load = () => work(async () => fill(await api.get('/api/settings')))
+const store = async () => fill(await api.put('/api/settings', form.value))
+const loadCheck = () => work(async () => {
+  check.value = null
+  check.value = await api.get('/api/settings/check')
+})
+async function save() {
+  saving.value = true
+  await work(async () => {
+    await store()
+    msg.success('已保存')
+    loadCheck()
+    loadCache()
+  })
+  saving.value = false
+}
+const install = (tools) => work(async () => {
+  if (dirty.value) await store()
+  await api.post('/api/tools/install', { tools })
+})
+const openExport = () => work(() => api.post('/api/open-folder', { which: 'export' }))
+
+// ---- 缓存
 const cache = ref(null)
 const clearing = ref('')
-const total = (list) => list.reduce((n, c) => n + c.size, 0)
-const cacheSize = computed(() => total(cache.value))
-
-async function loadCache() {
-  try { cache.value = await api.get('/api/cache') } catch (e) { msg.error(e.message) }
-}
+const cacheSize = computed(() => cache.value.reduce((n, c) => n + c.size, 0))
+const loadCache = () => work(async () => { cache.value = await api.get('/api/cache') })
 async function clearCache(keys, name) {
   clearing.value = name
   const before = cacheSize.value
-  try {
+  await work(async () => {
     cache.value = await api.post('/api/cache/clear', { keys })
     msg.success(`已清理 ${formatSize(Math.max(0, before - cacheSize.value))}`)
-  } catch (e) {
-    msg.error(e.message)
-  } finally {
-    clearing.value = ''
-  }
+  })
+  clearing.value = ''
 }
 
-async function load() {
-  form.value = await api.get('/api/settings')
-}
-async function loadCheck() {
-  check.value = null
-  try { check.value = await api.get('/api/settings/check') } catch (e) { msg.error(e.message) }
-}
-async function save() {
-  saving.value = true
-  try {
-    form.value = await api.put('/api/settings', form.value)
-    msg.success('已保存')
-    await loadCheck()
-    loadCache()
-  } catch (e) {
-    msg.error(e.message)
-  } finally {
-    saving.value = false
-  }
-}
-async function install(tools) {
-  try {
-    await api.put('/api/settings', form.value)
-    await api.post('/api/tools/install', { tools })
-  } catch (e) {
-    msg.error(e.message)
-  }
-}
-async function openExport() {
-  try { await api.post('/api/open-folder', { which: 'export' }) } catch (e) { msg.error(e.message) }
-}
 watch(() => toolJob.value?.status, async (s, old) => {
-  if (old === 'running' && s !== 'running') { await load(); await loadCheck() }
+  if (old === 'running' && s !== 'running') { await load(); loadCheck() }
 })
-onMounted(async () => { await load(); loadCheck(); loadCache() })
+onBeforeRouteLeave(() => !dirty.value || confirm('有改动还没保存，要离开吗？'))
+onMounted(() => { load(); loadCheck(); loadCache() })
 </script>
 
 <style scoped>
-.card { margin-top: 16px; }
-.mt { margin-top: 16px; }
-.small { font-size: 12px; }
-.hint { margin: 0 0 8px; }
-.cache { display: grid; grid-template-columns: 110px 1fr auto; align-items: center; padding: 5px 0; }
-:deep(.ok) { color: #1b7f3b; }
-:deep(.n-form-item-feedback-wrapper) { min-height: 0; margin-bottom: 14px; line-height: 1.7; font-size: 12px; }
-:deep(.ok), :deep(.bad) { word-break: break-all; }
-:deep(.bad) { color: #c62828; }
+nav { display: grid; justify-items: start; gap: 4px; margin: 22px 0 24px -14px; }
+nav button { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 19px; font-size: 16px; font-weight: 900; }
+nav button:hover { background: rgb(0 0 0 / .12); }
+nav i { min-width: 20px; padding: 0 6px; border-radius: 10px; background: #c62828; color: #fff; font: 700 12px/20px inherit; font-size: 12px; font-style: normal; line-height: 20px; }
+.save { height: 46px; padding: 0 22px; border-radius: 23px; font-size: 16px; }
+
+h2 { display: flex; align-items: center; gap: 12px; min-height: 36px; }
+h2 .btn { margin-left: auto; font-size: 14px; }
+h2 strong { font: 24px/1 var(--num); color: #6b6b6b; }
+label { display: grid; gap: 5px; margin-bottom: 18px; }
+label > b { font-size: 15px; }
+small { display: block; font-size: 13px; color: var(--text-dim); }
+.bad { color: #c62828; font-weight: 700; overflow-wrap: anywhere; }
+.line { display: flex; gap: 8px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0 18px; align-items: start; }
+
+.tool { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 13px 0; border-top: 1px solid #ddd; }
+.tool > i { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 17px; background: #ddd; }
+.tool > .ok { background: #111; color: var(--lime); }
+.tool > .no { background: #c62828; color: #fff; }
+.tool b { margin-right: 10px; font-size: 16px; }
+.tool .n-input { margin-top: 7px; }
+.foot { display: flex; gap: 8px; padding-top: 14px; border-top: 1px solid #ddd; }
+.job { display: flex; justify-content: space-between; gap: 14px; margin-bottom: 14px; padding: 12px 18px; border-radius: 16px; background: #111; color: #fff; }
+.job.done b { color: var(--lime); }
+.job.error { background: #c62828; }
+
+.caches { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.caches div { display: grid; justify-items: start; gap: 8px; padding: 15px 16px; border-radius: 18px; background: #e9e9e9; }
+.caches strong { font: 28px/1 var(--num); }
+@media (max-width: 1000px) {
+  nav { display: flex; flex-wrap: wrap; margin: 0; }
+  nav button { height: 32px; padding: 0 10px; font-size: 14px; }
+}
 </style>

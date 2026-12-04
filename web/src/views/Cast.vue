@@ -1,16 +1,13 @@
 <template>
-  <div class="wall">
-    <div class="side">
-      <cut :pts="(w, h) => [[-60, -60], [w - 4 - h * 0.176, -60], [w - 4, h + 60], [-60, h + 60]]" />
-      <div>
-        <h1>角色</h1>
-        <div class="count">{{ shown.length }}</div>
-        <template v-for="f in FILTERS" :key="f.key">
-          <h2>{{ f.name }}</h2>
-          <div class="opts"><button v-for="v in options[f.key]" :key="v" :aria-pressed="on[f.key] === v" @click="on[f.key] = on[f.key] === v ? '' : v">{{ v }}</button></div>
-        </template>
-      </div>
-    </div>
+  <side-page>
+    <template #side>
+      <h1>角色</h1>
+      <div class="count">{{ shown.length }}</div>
+      <template v-for="f in FILTERS" :key="f.key">
+        <h2>{{ f.name }}</h2>
+        <div class="opts"><button v-for="v in options[f.key]" :key="v" :aria-pressed="on[f.key] === v" @click="on[f.key] = on[f.key] === v ? '' : v">{{ v }}</button></div>
+      </template>
+    </template>
     <div ref="box" class="people">
       <router-link v-for="r in shown" :key="r.id" class="man" :to="`/cast/${r.id}`">
         <div>
@@ -25,7 +22,7 @@
       </div>
       <p v-else-if="roles.length && !shown.length" class="none">没有符合条件的角色</p>
     </div>
-  </div>
+  </side-page>
 </template>
 
 <script setup>
@@ -33,7 +30,7 @@ import { computed, onActivated, reactive, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { thumbUrl } from '../api'
 import { busts, castReady, loadError, portraits, roles } from '../store'
-import { Cut } from '../ui'
+import SidePage from '../components/SidePage.vue'
 
 defineOptions({ name: 'Cast' })
 const FILTERS = [{ key: 'element', name: '属性' }, { key: 'job', name: '特性' }, { key: 'rank', name: '级别' }]
@@ -48,12 +45,6 @@ onActivated(() => { box.value.scrollTop = top })
 </script>
 
 <style scoped>
-.wall { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: 100%; background: var(--hatch); }
-.side { position: relative; padding: 62px 70px 24px 28px; }
-.side > .cut { z-index: 1; right: -110px; width: calc(100% + 110px); }
-.side > div { position: relative; z-index: 2; }
-h1 { font-size: 34px; }
-.count { font: 110px/.95 var(--num); }
 h2 { margin: 18px 0 8px; font-size: 15px; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .opts button { height: 32px; padding: 0 13px; border-radius: 16px; background: rgb(0 0 0 / .1); font-weight: 800; }
@@ -72,10 +63,7 @@ h2 { margin: 18px 0 8px; font-size: 15px; }
 .none { grid-column: 1 / -1; color: #fff; }
 .none a { color: var(--lime); }
 @media (max-width: 1000px) {
-  .wall { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
-  .side { padding: 14px 16px 12px 120px; background: var(--lime); }
-  .side > .cut, .count, h1, h2 { display: none; }
-  .side > div { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+  .count, h1, h2 { display: none; }
   .people { padding: 20px 42px 110px; }
 }
 </style>

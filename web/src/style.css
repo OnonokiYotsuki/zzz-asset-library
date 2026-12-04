@@ -3,7 +3,7 @@
   --num: Impact, "Noto Sans SC", "Microsoft YaHei", sans-serif;
   --hatch: repeating-linear-gradient(135deg, #0c0c0c 0 3px, #191919 3px 6px);
   --hole: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='12'%3E%3Crect x='6' width='14' height='11' rx='3' fill='%23efefef'/%3E%3C/svg%3E");
-  --accent: #111; --panel-2: #ececec; --border: #d5d5d5; --text-dim: #666;
+  --text-dim: #666;
 }
 * { box-sizing: border-box; min-width: 0; }
 html, body, #app { height: 100%; margin: 0; }
@@ -42,10 +42,13 @@ kbd { font: 700 11px/1 inherit; font-size: 11px; line-height: 1; padding: 3px 5p
 .plain:hover:enabled, .plain[aria-pressed=true] { background: #111; color: #fff; }
 .plain[aria-pressed=true] .ico { color: var(--lime); }
 
-/* 解包和设置页 */
-.page { height: 100%; overflow: auto; padding: 0 max(24px, 50vw - 480px) 60px; }
-.page-head { margin: 0 calc(-1 * max(24px, 50vw - 480px)); padding: 30px max(24px, 50vw - 480px) 26px max(130px, 50vw - 480px); background: var(--lime); }
-.page-head h2 { font-size: 34px; margin-bottom: 8px; }
-.page-head p { max-width: 60em; }
-.page a { color: inherit; text-decoration: underline; }
+/* 解包和设置页右边的内容 */
+.sheet { overflow: auto; padding: 26px 52px 60px 130px; }
+.card { max-width: 1000px; margin-bottom: 16px; padding: 22px 26px 24px; border-radius: 24px; background: #fff; }
+.card h2 { margin-bottom: 14px; font-size: 22px; }
+.card small a { color: inherit; }
+@media (max-width: 1000px) {
+  .sheet { padding: 16px 16px 40px; }
+  .card { padding: 18px; }
+}
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }

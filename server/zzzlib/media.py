@@ -204,7 +204,7 @@ def _convert_video(settings: Settings, db: Database, asset, out_dir: str, *optio
     if not cmd:
         raise MediaError("没有配置 hoyo-usm，不能播放视频。可以在设置里安装，或者下载原始 .usm")
     if tools.hoyo_keys_missing(cmd):
-        raise MediaError("hoyo-usm 缺少密钥库，请到设置里重新点“安装 hoyo-usm”")
+        raise MediaError("hoyo-usm 缺少密钥库，请到设置里重新安装 hoyo-usm")
     src = _source_path(settings, db, asset)
     data_dir = gamefs.find_data_dir(settings.game_dir)
     env = dict(os.environ)
@@ -228,7 +228,7 @@ def _convert_video(settings: Settings, db: Database, asset, out_dir: str, *optio
     for log in Path(out_dir).rglob("_export_log*.json"):  # 具体原因写在日志里
         msg = json.loads(log.read_text("utf-8"))["results"][0]["msg"] or msg
     if "key" in msg.lower() or "密钥" in msg or "验收未通过" in msg:
-        raise MediaError("这个视频暂时解不开：hoyo-usm 的密钥库里没有它的密钥，或密钥不对。等密钥库更新后，到设置里重新点“安装 hoyo-usm”")
+        raise MediaError("这个视频暂时解不开：hoyo-usm 的密钥库里没有它的密钥，或密钥不对。等密钥库更新后，到设置里更新 hoyo-usm")
     raise MediaError("视频转换失败：" + msg[-400:])
 
 

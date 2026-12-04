@@ -188,7 +188,7 @@ def check_hoyo_usm(cmd: list[str] | None) -> tuple[bool, str]:
         return False, f"无法运行：{e}"
     out = (r.stdout + r.stderr).decode("utf-8", "replace")
     if "export" in out and hoyo_keys_missing(cmd):
-        return False, "缺少密钥库，请重新点“安装 hoyo-usm”"
+        return False, "缺少密钥库，请重新安装"
     return ("export" in out, "可用" if "export" in out else out.strip()[-300:])
 
 

@@ -1,207 +1,200 @@
 <template>
-  <div class="page">
-    <header class="page-head">
-      <h2>解包</h2>
-      <p>
-        从游戏文件里解出图片、建立音频索引。只会处理新增或变化过的文件，游戏更新后再点一次即可。
-        中途关掉也没关系，下次会接着做。
-      </p>
-    </header>
-
-    <n-card size="small" class="card">
-      <div class="status">
-        <div>
-          <div class="label">游戏目录</div>
-          <div :class="check?.game.ok ? 'ok' : 'bad'">{{ check ? check.game.message : '检测中…' }}</div>
-        </div>
-        <div>
-          <div class="label">游戏版本</div>
-          <div>{{ check?.version || '-' }}</div>
-        </div>
-        <div>
-          <div class="label">AnimeStudio</div>
-          <div :class="check?.animestudio.ok ? 'ok' : 'bad'">{{ check?.animestudio.message || '-' }}</div>
-        </div>
-        <div>
-          <div class="label">vgmstream</div>
-          <div :class="check?.vgmstream.ok ? 'ok' : 'bad'">{{ check?.vgmstream.message || '-' }}</div>
-        </div>
-      </div>
-      <n-alert v-if="check && (!check.game.ok || !check.animestudio.ok)" type="warning" class="mt">
-        还有设置没完成，请先到 <router-link to="/settings">设置</router-link> 处理。
-      </n-alert>
-    </n-card>
-
-    <n-card size="small" class="card" title="开始">
-      <n-space align="center">
-        <n-checkbox-group v-model:value="kinds">
-          <n-checkbox value="image" label="图片（贴图、立绘、图标等）" />
-          <n-checkbox value="audio" label="音频（语音、音乐、音效）" />
-          <n-checkbox value="video" label="视频（只建索引，可导出原始 .usm）" />
-          <n-checkbox value="model" label="3D 模型" title="提前解出全部角色、敌人、邦布和 NPC 的模型，看 3D 时不用等" />
-        </n-checkbox-group>
-      </n-space>
-      <div v-if="kinds.includes('image')" class="cats">
-        <div class="label">
-          解包哪些图片
-          <n-button text size="tiny" @click="categories = IMAGE_CATEGORIES.map((c) => c.value)">全选</n-button>
-          <n-button text size="tiny" @click="categories = ['ui']">只要普通图片</n-button>
-        </div>
-        <n-checkbox-group v-model:value="categories">
-          <n-checkbox v-for="c in IMAGE_CATEGORIES" :key="c.value" :value="c.value" :label="c.label" :title="c.hint" />
-        </n-checkbox-group>
-        <div class="dim small">没勾选的不会导出，已经解出来的会保留。以后多勾了种类，再解包一次会自动补上。</div>
-      </div>
-      <n-space class="mt">
-        <n-button type="primary" :disabled="running || !kinds.length || (kinds.includes('image') && !categories.length)" @click="start()">
-          {{ hasDone ? '检查更新并解包' : '开始解包' }}
-        </n-button>
-        <n-button v-if="running" type="error" ghost @click="cancel">停止</n-button>
-        <n-popconfirm v-if="!running && hasDone" @positive-click="start(true)">
-          <template #trigger><n-button quaternary>全部重新解包</n-button></template>
-          把勾选类型的所有文件重新处理一遍（标签、收藏、备注都会保留）。改了“只解包这些路径”或更新了 AnimeStudio 后可以用。确定吗？
+  <side-page>
+    <template #side>
+      <h1>解包</h1>
+      <template v-if="running">
+        <div class="count">{{ job.total ? Math.floor(percent) : '-' }}<small v-if="job.total">%</small></div>
+        <p>{{ job.title }}进行中{{ eta && `，还要${eta}` }}</p>
+        <button class="btn go" @click="cancel">停止</button>
+      </template>
+      <template v-else>
+        <div class="count ver">{{ check?.version || summary.runs?.[0]?.version || '-' }}</div>
+        <p>当前游戏版本</p>
+        <button class="btn go" :disabled="!ready" @click="start()">{{ hasDone ? '检查更新并解包' : '开始解包' }}</button>
+        <n-popconfirm v-if="hasDone" @positive-click="start(true)">
+          <template #trigger><button class="again" :disabled="!ready">全部重新解包</button></template>
+          把勾选类型的所有文件重新处理一遍，标签、收藏和备注都会保留。改了“只解包这些路径”或更新了 AnimeStudio 后可以用。确定吗？
         </n-popconfirm>
-      </n-space>
-      <p class="dim small">
-        第一次解包图片要处理约 1 万个文件，可能需要较长时间（取决于电脑性能和设置里的并发数）。
-        音频只建索引，几分钟内完成，播放时才解码。
-        3D 模型可以不勾，看的时候会现场解；游戏更新后要勾选解包一次，重新查找模型在哪些文件里，大约半小时。
-      </p>
-    </n-card>
+      </template>
+    </template>
 
-    <n-card v-if="job" size="small" class="card" :title="`${job.title}：${statusText}`">
-      <div class="phase">{{ job.phase }}</div>
-      <n-progress
-        v-if="job.total" type="line" :percentage="percent" :processing="running"
-        :status="job.status === 'error' ? 'error' : 'default'" indicator-placement="inside"
-      />
-      <div class="dim small mt" v-if="job.total && job.kind !== 'tools'">
-        {{ job.done }} / {{ job.total }}<span v-if="job.errors">，失败 {{ job.errors }}</span>
-        <span v-if="eta">，预计还要 {{ eta }}</span>
-        <span v-if="job.current"> · {{ job.current }}</span>
-      </div>
-      <div class="stats" v-if="job.stats.image || job.stats.audio || job.stats.video || job.stats.model">
-        <div v-for="(s, k) in { 图片: job.stats.image, 音频: job.stats.audio, 视频: job.stats.video, '3D 模型': job.stats.model }" :key="k" v-show="s">
-          <b>{{ k }}</b>：新增 {{ s?.added }}，更新 {{ s?.updated }}，移除 {{ s?.removed }}，失败 {{ s?.errors }}
+    <div class="sheet">
+      <section v-if="problem" class="card warn"><b>{{ problem }}</b><router-link class="btn lime" to="/settings">去设置</router-link></section>
+
+      <section v-if="job" class="card now">
+        <h2>{{ job.title }}<em :class="job.status">{{ STATUS[job.status] }}</em></h2>
+        <div v-if="running" class="track" :class="{ busy: !job.total }"><i :style="{ width: (job.total ? percent : 100) + '%' }"></i></div>
+        <p>{{ job.phase }}</p>
+        <p v-if="job.total && job.kind !== 'tools'" class="faint ellipsis">{{ num(job.done) }} / {{ num(job.total) }}{{ job.errors ? `，失败 ${num(job.errors)}` : '' }}{{ job.current && ` · ${job.current}` }}</p>
+        <ul v-if="results.length">
+          <li v-for="r in results" :key="r.name"><b>{{ r.name }}</b>新增 {{ num(r.added) }}，更新 {{ num(r.updated) }}，移除 {{ num(r.removed) }}，失败 {{ num(r.errors) }}</li>
+        </ul>
+        <details :open="job.status === 'error'"><summary>详细记录</summary><pre>{{ job.log.join('\n') }}</pre></details>
+      </section>
+
+      <section class="card">
+        <h2>解包哪些内容</h2>
+        <div class="kinds">
+          <button v-for="k in KINDS" :key="k.id" :aria-pressed="kinds.includes(k.id)" @click="kinds = flip(kinds, k.id)">
+            <span>{{ k.name }}<ico i="check" /></span>
+            <strong>{{ k.id === 'model' ? '3D' : num(counts[k.id]) }}</strong>
+            <small>{{ k.note }}</small>
+            <small v-if="left(k.src)" class="left">{{ left(k.src) }}</small>
+          </button>
         </div>
-      </div>
-      <pre class="log">{{ job.log.join('\n') }}</pre>
-    </n-card>
-
-    <n-card size="small" class="card" title="游戏文件状态">
-      <n-table size="small" :single-line="false">
-        <thead><tr><th>类型</th><th>已完成</th><th>待处理</th><th>失败</th><th>已被新版本替换</th></tr></thead>
-        <tbody>
-          <tr v-for="(label, k) in { blk: '.blk（图片）', pck: '.pck（音频）', usm: '.usm（视频）' }" :key="k">
-            <td>{{ label }}</td>
-            <td>{{ summary.counts?.[k]?.done || 0 }}</td>
-            <td>{{ summary.counts?.[k]?.pending || 0 }}</td>
-            <td>{{ summary.counts?.[k]?.error || 0 }}</td>
-            <td>{{ summary.counts?.[k]?.removed || 0 }}</td>
-          </tr>
-        </tbody>
-      </n-table>
-      <n-collapse v-if="summary.errors?.length" class="mt">
-        <n-collapse-item :title="`失败的文件（${summary.errors.length}）`">
-          <div v-for="e in summary.errors" :key="e.key" class="err">
-            <span class="mono">{{ e.key }}</span>
-            <pre>{{ e.error }}</pre>
+        <template v-if="kinds.includes('image')">
+          <h3>图片种类 <button @click="categories = IMAGE_CATEGORIES.map((c) => c.value)">全选</button><button @click="categories = ['ui']">只要普通图片</button></h3>
+          <div class="cats">
+            <button v-for="c in IMAGE_CATEGORIES" :key="c.value" class="plain" :aria-pressed="categories.includes(c.value)" :title="c.hint" @click="categories = flip(categories, c.value)">{{ c.label }}</button>
           </div>
-        </n-collapse-item>
-      </n-collapse>
-    </n-card>
+        </template>
+        <p class="dim">
+          {{ hasDone ? '只处理新增或变化过的文件。没选的不会导出，已经解出来的会保留。' : '第一次要处理约 1 万个文件，需要较长时间。中途关掉也没关系，下次会接着做。' }}
+          <template v-if="kinds.includes('model')">3D 模型大约要半小时，游戏更新后要再选上解包一次。</template>
+        </p>
+      </section>
 
-    <n-card v-if="summary.runs?.length" size="small" class="card" title="最近的解包记录">
-      <n-table size="small">
-        <thead><tr><th>开始时间</th><th>版本</th><th>内容</th><th>新增</th><th>更新</th><th>移除</th><th>失败</th><th>结果</th></tr></thead>
-        <tbody>
-          <tr v-for="r in summary.runs" :key="r.id">
-            <td>{{ r.started_at }}</td><td>{{ r.version }}</td>
-            <td>{{ r.kinds.replace('image', '图片').replace('audio', '音频').replace('video', '视频').replace('model', '3D 模型') }}</td>
-            <td>{{ r.added }}</td><td>{{ r.updated }}</td><td>{{ r.removed }}</td><td>{{ r.errors }}</td>
-            <td>{{ runStatus[r.status] || r.status }}</td>
-          </tr>
-        </tbody>
-      </n-table>
-    </n-card>
-  </div>
+      <section v-if="summary.errors?.length" class="card">
+        <details>
+          <summary><h2>失败的文件</h2><b>{{ summary.errors.length }}</b></summary>
+          <details v-for="e in summary.errors" :key="e.key"><summary class="mono">{{ e.key }}</summary><pre>{{ e.error }}</pre></details>
+        </details>
+      </section>
+
+      <section v-if="summary.runs?.length" class="card">
+        <h2>最近的解包</h2>
+        <div class="runs">
+          <table>
+            <thead><tr><th>时间</th><th>版本</th><th>内容</th><th>新增</th><th>更新</th><th>移除</th><th>失败</th><th>结果</th></tr></thead>
+            <tbody>
+              <tr v-for="r in summary.runs" :key="r.id">
+                <td>{{ r.started_at.slice(0, 16) }}</td><td>{{ r.version }}</td>
+                <td>{{ r.kinds.split(',').map((k) => KINDS.find((x) => x.id === k)?.name || k).join('、') }}</td>
+                <td>{{ num(r.added) }}</td><td>{{ num(r.updated) }}</td><td>{{ num(r.removed) }}</td><td>{{ num(r.errors) }}</td>
+                <td>{{ STATUS[r.status] || r.status }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </side-page>
 </template>
 
 <script setup>
 import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
-import {
-  NAlert, NButton, NCard, NPopconfirm, NCheckbox, NCheckboxGroup, NCollapse, NCollapseItem, NProgress, NSpace, NTable, useMessage,
-} from 'naive-ui'
-import { api, IMAGE_CATEGORIES } from '../api'
+import { NPopconfirm } from 'naive-ui'
+import { api, IMAGE_CATEGORIES, num } from '../api'
+import { msg } from '../store'
+import { Ico } from '../ui'
+import SidePage from '../components/SidePage.vue'
 
-const msg = useMessage()
+const KINDS = [
+  { id: 'image', name: '图片', src: 'blk', note: '立绘、图标、贴图' },
+  { id: 'audio', name: '音频', src: 'pck', note: '语音、音乐、音效' },
+  { id: 'video', name: '视频', src: 'usm', note: '剧情、教学、抽卡' },
+  { id: 'model', name: '3D 模型', note: '可不选，看的时候会现解' },
+]
+const STATUS = { running: '进行中', done: '完成', cancelled: '已停止', error: '出错' }
 const job = inject('job')
 const check = ref(null)
 const summary = ref({})
+const counts = ref({})
 const kinds = ref(['image', 'audio', 'video'])
 const categories = ref(IMAGE_CATEGORIES.map((c) => c.value))
-const runStatus = { done: '完成', cancelled: '已停止', error: '出错', running: '进行中' }
+const flip = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v])
 
 const running = computed(() => job.value?.status === 'running')
-const hasDone = computed(() => ['blk', 'pck', 'usm'].some((k) => (summary.value.counts?.[k]?.done || 0) > 0))
-const percent = computed(() => (job.value?.total ? Math.floor((job.value.done / job.value.total) * 1000) / 10 : 0))
-const statusText = computed(() => ({ running: '进行中', done: '已完成', cancelled: '已停止', error: '出错' })[job.value?.status] || '')
+const hasDone = computed(() => KINDS.some((k) => summary.value.counts?.[k.src]?.done))
+const ready = computed(() => kinds.value.length && (!kinds.value.includes('image') || categories.value.length))
+const problem = computed(() => {
+  const c = check.value
+  if (!c) return ''
+  return !c.game.ok ? '没找到游戏，先填好游戏目录' : !c.animestudio.ok ? 'AnimeStudio 还不能用，解不了图片' : !c.vgmstream.ok ? 'vgmstream 还不能用，音频播放不了' : ''
+})
+function left(src) {
+  const { pending, error } = summary.value.counts?.[src] || {}
+  return [pending && `${num(pending)} 个文件待处理`, error && `${num(error)} 个文件失败`].filter(Boolean).join('，')
+}
+const results = computed(() => KINDS.map((k) => ({ name: k.name, ...job.value.stats[k.id] })).filter((r) => r.added !== undefined))
+const percent = computed(() => (job.value?.total ? (job.value.done / job.value.total) * 100 : 0))
 const eta = computed(() => {
   const j = job.value
-  if (!j || j.status !== 'running' || !j.done || !j.total || j.kind === 'tools') return ''
+  if (!j.done || !j.total || j.kind === 'tools') return ''
   const secs = ((Date.now() / 1000 - j.phase_started) / j.done) * (j.total - j.done)
   if (secs < 60) return '不到 1 分钟'
-  if (secs < 3600) return Math.round(secs / 60) + ' 分钟'
-  return (secs / 3600).toFixed(1) + ' 小时'
+  return secs < 3600 ? ` ${Math.round(secs / 60)} 分钟` : ` ${(secs / 3600).toFixed(1)} 小时`
 })
 
-async function loadCheck() {
-  try { check.value = await api.get('/api/settings/check') } catch (e) { msg.error(e.message) }
+async function work(fn) {
+  try { await fn() } catch (e) { msg.error(e.message) }
 }
-async function loadCategories() {
-  try { categories.value = (await api.get('/api/settings')).image_categories || categories.value } catch {}
-}
-async function loadSummary() {
-  try { summary.value = await api.get('/api/sources/summary') } catch {}
-}
-async function start(force = false) {
-  try {
-    await api.post('/api/job/unpack', { kinds: kinds.value, categories: categories.value, force: force === true })
-  } catch (e) {
-    msg.error(e.message)
-  }
-}
-async function cancel() {
-  await api.post('/api/job/cancel')
-}
+const loadSummary = () => work(async () => { summary.value = await api.get('/api/sources/summary') })
+const loadCounts = () => work(async () => { counts.value = (await api.get('/api/stats')).counts })
+const start = (force = false) => work(() => api.post('/api/job/unpack', { kinds: kinds.value, categories: categories.value, force }))
+const cancel = () => work(() => api.post('/api/job/cancel'))
 
 let timer
 onMounted(() => {
-  loadCheck(); loadSummary(); loadCategories()
+  loadSummary()
+  loadCounts()
+  work(async () => { check.value = await api.get('/api/settings/check') })
+  work(async () => { categories.value = (await api.get('/api/settings')).image_categories || categories.value })
   timer = setInterval(() => { if (running.value) loadSummary() }, 5000)
 })
-const off = inject('onJobFinished')(() => loadSummary())
+const off = inject('onJobFinished')(() => { loadSummary(); loadCounts() })
 onUnmounted(() => { clearInterval(timer); off() })
 </script>
 
 <style scoped>
-.card { margin-top: 16px; }
-.status { display: grid; grid-template-columns: 2fr 1fr 1.5fr 1.5fr; gap: 16px; font-size: 13px; }
-.status > div > div:last-child { word-break: break-all; }
-.label { font-size: 12px; color: var(--text-dim); margin-bottom: 2px; }
-.ok { color: #1b7f3b; }
-.bad { color: #c62828; }
-.mt { margin-top: 12px; }
-.cats { margin-top: 12px; padding: 10px 12px; background: var(--panel-2); border-radius: 8px; }
-.cats .label { display: flex; gap: 10px; margin-bottom: 6px; }
-.cats .small { margin-top: 6px; }
-.small { font-size: 12px; }
-.phase { margin-bottom: 8px; }
-.stats { margin-top: 10px; font-size: 13px; display: flex; gap: 24px; }
-.log {
-  margin: 12px 0 0; max-height: 260px; overflow: auto; background: #111; color: #eee; padding: 10px; border-radius: 6px;
-  font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all;
+.count small { font-size: 50px; }
+.ver { font-size: 84px; }
+.go { height: 46px; margin-top: 18px; padding: 0 22px; border-radius: 23px; font-size: 16px; }
+.again { display: block; margin: 14px 0 0 4px; font-weight: 800; text-decoration: underline; }
+
+.warn { box-shadow: inset 0 0 0 2px var(--lime); display: flex; align-items: center; justify-content: space-between; gap: 16px; background: #111; color: #fff; font-size: 16px; }
+.now { background: #111; color: #fff; box-shadow: inset 0 0 0 2px #777; }
+em { margin-left: 12px; padding: 4px 11px; border-radius: 13px; background: #fff; color: #111; font-size: 13px; font-style: normal; vertical-align: 2px; }
+em.done, em.running { background: var(--lime); }
+em.error { background: #ff5a4f; }
+.track { height: 14px; margin-bottom: 12px; overflow: hidden; border-radius: 7px; background: #3a3a3a; }
+.track i { display: block; height: 100%; border-radius: 7px; background: var(--lime); transition: width .5s; }
+.busy i { animation: busy 1s infinite alternate; }
+@keyframes busy { to { opacity: .35; } }
+.faint { color: #aaa; }
+ul { margin: 10px 0 0; padding: 0; list-style: none; }
+li b { display: inline-block; width: 5em; color: var(--lime); }
+
+.kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.kinds button { display: flex; flex-direction: column; padding: 15px 18px; border-radius: 18px; background: #e9e9e9; text-align: left; }
+.kinds button:hover { background: #dcdcdc; }
+.kinds span { display: flex; justify-content: space-between; font-size: 16px; font-weight: 900; }
+.kinds .ico { opacity: 0; color: var(--lime); }
+.kinds strong { margin: 6px 0; font: 40px/1 var(--num); }
+.kinds [aria-pressed=true] { background: #111; color: #fff; }
+.kinds [aria-pressed=true]:hover { background: #2b2b2b; }
+.kinds [aria-pressed=true] .ico { opacity: 1; }
+.kinds .left { font-weight: 800; }
+h3 { display: flex; align-items: center; gap: 14px; margin: 22px 0 10px; font-size: 15px; }
+h3 button { font-size: 13px; font-weight: 700; text-decoration: underline; }
+.cats { display: flex; flex-wrap: wrap; gap: 7px; }
+.card > .dim { margin-top: 16px; }
+
+details details { padding: 4px 0; }
+summary { cursor: pointer; font-weight: 800; }
+summary h2 { display: inline; }
+summary b { margin-left: 8px; font: 20px/1 var(--num); color: #6b6b6b; }
+.card > details[open] > summary { margin-bottom: 10px; }
+.now details { margin-top: 12px; }
+pre { max-height: 260px; margin: 8px 0 0; overflow: auto; padding: 12px 14px; border-radius: 12px; background: #262626; color: #eee; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.runs { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+th, td { padding: 8px 14px 8px 0; text-align: left; }
+th { font-size: 13px; color: var(--text-dim); }
+td { border-top: 1px solid #ddd; font-variant-numeric: tabular-nums; }
+@media (max-width: 1000px) {
+  .count { font-size: 40px; }
+  .count small { font-size: 24px; }
+  .go, .again { margin: 0; }
 }
-.err { margin-bottom: 8px; }
-.err pre { margin: 4px 0; font-size: 11px; white-space: pre-wrap; color: #c62828; }
 </style>
