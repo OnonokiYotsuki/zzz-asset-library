@@ -21,6 +21,13 @@
         </div>
       </div>
 
+      <div class="section" v-if="kind === 'image' && roles.length">
+        <div class="item" :class="{ on: role }" @click="pickRole = true">
+          {{ role ? `角色：${roleName}` : '按角色看…' }}
+          <n-button v-if="role" text size="tiny" title="取消角色筛选" @click.stop="setRole('')">✕</n-button>
+        </div>
+      </div>
+
       <div class="section" v-if="kind === 'image'">
         <div class="title">种类</div>
         <template v-for="c in IMAGE_CATEGORIES" :key="c.value">
@@ -81,7 +88,7 @@
 
       <div class="section tree">
         <div class="title">目录</div>
-        <FolderTree :kind="kind" :category="activeCategory" :topic="activeTopic" :reload-key="reloadKey" v-model="folder" />
+        <FolderTree :kind="kind" :category="activeCategory" :topic="activeTopic" :role="activeRole" :reload-key="reloadKey" v-model="folder" />
       </div>
     </aside>
 
@@ -230,6 +237,7 @@
       </template>
     </n-modal>
 
+    <RolePicker v-model:show="pickRole" :roles="roles" :value="role" @pick="setRole" />
     <TagManager v-model:show="manageTags" :tags="tags" @changed="loadTags(); reload()" />
   </div>
 </template>
@@ -241,6 +249,7 @@ import { NButton, NCheckbox, NInput, NModal, NSelect, NSpace, NSpin, NTag, useMe
 import { api, downloadZip, formatDuration, formatSize, IMAGE_CATEGORIES, IMAGE_TOPICS, SEQ_FORMATS, cardUrl, seqFormat } from '../api'
 import FolderTree from '../components/FolderTree.vue'
 import AssetDetail from '../components/AssetDetail.vue'
+import RolePicker from '../components/RolePicker.vue'
 import TagManager from '../components/TagManager.vue'
 
 const msg = useMessage()
@@ -251,6 +260,11 @@ const category = ref(localStorage.getItem('zzz.category') ?? 'ui')
 const activeCategory = computed(() => (kind.value === 'image' ? category.value : ''))
 const topic = ref('') // 当前种类的小类，如 story 或 story/C02a
 const activeTopic = computed(() => (activeCategory.value ? topic.value : ''))
+const roles = ref([])
+const role = ref('') // 只看某个角色的图
+const pickRole = ref(false)
+const activeRole = computed(() => (kind.value === 'image' ? role.value : ''))
+const roleName = computed(() => roles.value.find((r) => r.id === role.value)?.name)
 const merge = ref(localStorage.getItem('zzz.merge') !== '0')
 const qInput = ref('')
 const q = ref('')
@@ -291,7 +305,7 @@ const zipping = ref(false)
 const scroller = ref(null)
 const sentinel = ref(null)
 
-const isAll = computed(() => !activeCategory.value && !fav.value && !tag.value && !newIn.value && !updatedIn.value)
+const isAll = computed(() => !activeCategory.value && !activeRole.value && !fav.value && !tag.value && !newIn.value && !updatedIn.value)
 const topicTree = computed(() => {
   const tops = new Map()
   for (const [value, n] of Object.entries(stats.value.topics?.[activeCategory.value] || {})) {
@@ -322,12 +336,12 @@ function filters() {
   return {
     kind: kind.value, q: q.value, folder: folder.value, tag: tag.value, fav: fav.value,
     new_in: newIn.value, updated_in: updatedIn.value, removed: showRemoved.value,
-    category: activeCategory.value, topic: activeTopic.value, merge: kind.value === 'image' && merge.value,
+    category: activeCategory.value, topic: activeTopic.value, role: activeRole.value, merge: kind.value === 'image' && merge.value,
   }
 }
 
 function resetFilters() {
-  fav.value = false; tag.value = null; newIn.value = ''; updatedIn.value = ''
+  fav.value = false; tag.value = null; newIn.value = ''; updatedIn.value = ''; role.value = ''
 }
 
 function setKind(k) {
@@ -342,6 +356,15 @@ function setKind(k) {
 function setCategory(c) {
   // 在小类里点它所属的种类，先回到整个种类
   if (!(activeTopic.value && category.value === c)) category.value = category.value === c ? '' : c
+  topic.value = ''
+  folder.value = ''
+}
+
+function setRole(id) {
+  resetFilters()
+  role.value = id
+  // 先看这个角色的全部图，再按种类细看
+  category.value = id ? '' : 'ui'
   topic.value = ''
   folder.value = ''
 }
@@ -389,7 +412,10 @@ async function loadMore(token = loadToken, reset = false) {
 }
 
 async function loadStats() {
-  try { stats.value = await api.get('/api/stats', { kind: kind.value, merge: merge.value }) } catch {}
+  try { stats.value = await api.get('/api/stats', { kind: kind.value, merge: merge.value, role: activeRole.value }) } catch {}
+}
+async function loadRoles() {
+  try { roles.value = await api.get('/api/roles') } catch {}
 }
 async function loadTags() {
   try { tags.value = await api.get('/api/tags', { kind: kind.value }) } catch {}
@@ -397,10 +423,11 @@ async function loadTags() {
 
 let qTimer
 watch(qInput, (v) => { clearTimeout(qTimer); qTimer = setTimeout(() => (q.value = v.trim()), 300) })
-watch([kind, category, activeTopic, merge, q, folder, tag, fav, newIn, updatedIn, showRemoved, sort], reload)
+watch([kind, category, activeTopic, activeRole, merge, q, folder, tag, fav, newIn, updatedIn, showRemoved, sort], reload)
 watch(merge, (v) => { localStorage.setItem('zzz.merge', v ? '1' : '0'); loadStats() })
 watch(category, (v) => localStorage.setItem('zzz.category', v))
 watch(kind, () => { loadStats(); loadTags() })
+watch(activeRole, loadStats)
 
 // ---- 选择
 function toggleSelectMode() {
@@ -551,7 +578,7 @@ onActivated(async () => {
   if (savedLibrary === null) return
   scroller.value.scrollTop = savedTop
   await loadStats()
-  if (stats.value.library !== savedLibrary) { loadTags(); reloadKey.value++; reload() } // 换了素材库目录
+  if (stats.value.library !== savedLibrary) { loadTags(); loadRoles(); reloadKey.value++; reload() } // 换了素材库目录
 })
 
 // ---- 无限滚动
@@ -559,6 +586,7 @@ let observer
 onMounted(async () => {
   loadStats()
   loadTags()
+  loadRoles()
   reload()
   observer = new IntersectionObserver((entries) => {
     if (entries.some((e) => e.isIntersecting)) loadMore()
@@ -566,7 +594,7 @@ onMounted(async () => {
   observer.observe(sentinel.value)
 })
 const offJob = inject('onJobFinished')((j) => {
-  if (j.kind === 'unpack') { loadStats(); loadTags(); reloadKey.value++; reload() }
+  if (j.kind === 'unpack') { loadStats(); loadTags(); loadRoles(); reloadKey.value++; reload() }
 })
 onUnmounted(() => { observer?.disconnect(); offJob() })
 </script>

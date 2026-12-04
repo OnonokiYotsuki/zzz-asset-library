@@ -421,6 +421,19 @@ def test_topic_rules():
     assert {k: topic_of(k[1], k[0]) for k in cases} == cases
 
 
+def test_roles():
+    from zzzlib.roles import role_of
+
+    cases = {
+        "IconRole21": "1191", "IconRoleCircle21_01": "1191", "Mindscape_1191_2": "1191", "EllenOnCampus_Body_2_N": "1191",
+        "ImgCardRoleS0021": "1191", "IconRole1601_01": "1601", "IconRole1602": "1601", "Ellen00_01_02_01": "1191",
+        "EventIconBilly_Down": "1081", "SPBilly_Body_Map2_M": "1531", "EventIcon_Ben_Up": "1121", "Bench_01": None,
+        "SilverAnby_Body_D": "1381", "EventStateSwitchTrigger_Press": None, "Summer_Body_D": "1491", "ActivitySummer01": None,
+        "IconRoleGeneralBell": "belle", "BellTower": None, "IconRoleSelectEmpty": None,
+    }
+    assert {n: role_of(n) for n in cases} == cases
+
+
 def test_seq_groups():
     from zzzlib.category import find_seq_groups
 
@@ -545,6 +558,7 @@ def test_merge_versions(env, monkeypatch):
     unpack_images()
     assert get()[0] == merged
     assert c.get("/api/assets").json()["total"] == 11
+    assert c.get("/api/roles").json() == []
     names, items = get(topic="collect")
     assert names == ["Callingcard59Big.png"] and items[0]["sizes"] == 3
     assert len(c.get(f"/api/assets/{items[0]['id']}").json()["versions"]) == 5

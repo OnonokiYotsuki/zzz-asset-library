@@ -13,11 +13,13 @@ import re
 from collections import defaultdict
 from pathlib import PurePosixPath
 
+from .roles import role_of
+
 CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
 ALL = frozenset(CATEGORIES)
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
-RULES_VERSION = "5"
+RULES_VERSION = "6"
 
 # 按顺序匹配，先命中先算。这些正则也会传给 AnimeStudio（.NET），只用两边通用的写法
 NAME_RULES = [
@@ -247,9 +249,9 @@ def _similar_shape(a, b) -> bool:
 
 
 def regroup(db) -> None:
-    """重算所有图片的小类和分组。解包后、规则变化后调用。"""
+    """重算所有图片的小类、角色和分组。解包后、规则变化后调用。"""
     rows = db.query(
-        "SELECT id, name, folder, source_id, width, height, size, category, topic, group_id FROM assets"
+        "SELECT id, name, folder, source_id, width, height, size, category, topic, role, group_id FROM assets"
         " WHERE kind='image' AND removed=0"
     )
     names = {r["id"]: r["name"] for r in rows}
@@ -263,15 +265,16 @@ def regroup(db) -> None:
     changes = []
     for r in rows:
         group = cover.get(r["id"])
-        topic = topic_of(names[group or r["id"]], r["category"])
-        if (topic, group) != (r["topic"], r["group_id"]):
-            changes.append((topic, group, r["id"]))
+        name = names[group or r["id"]]
+        new = (topic_of(name, r["category"]), role_of(stem(name)), group)
+        if new != (r["topic"], r["role"], r["group_id"]):
+            changes.append((*new, r["id"]))
     with db.write() as c:
         c.execute(
-            "UPDATE assets SET topic=NULL, group_id=NULL WHERE kind='image' AND removed=1"
+            "UPDATE assets SET topic=NULL, role=NULL, group_id=NULL WHERE kind='image' AND removed=1"
             " AND (topic IS NOT NULL OR group_id IS NOT NULL)"
         )
-        c.executemany("UPDATE assets SET topic=?, group_id=? WHERE id=?", changes)
+        c.executemany("UPDATE assets SET topic=?, role=?, group_id=? WHERE id=?", changes)
 
 
 def texture_name_filters(want: frozenset[str], sprites: set[str]) -> list[str] | None:

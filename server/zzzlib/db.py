@@ -97,6 +97,7 @@ MIGRATIONS = [
     ("assets", "category", "TEXT"),  # 图片种类，见 category.py
     ("assets", "topic", "TEXT"),  # 普通图片的小类，如 story/C02a
     ("assets", "group_id", "INTEGER"),  # 同一张图的不同版本共用代表图的 id，单独的图为空
+    ("assets", "role", "TEXT"),  # 是哪个角色的图，见 roles.py
     ("assets", "frames", "TEXT"),  # 序列帧的格子（JSON），见 media.frame_grid
     ("sources", "categories", "TEXT"),  # .blk 已导出过的图片种类（逗号分隔），空表示全部
 ]
@@ -116,6 +117,7 @@ class Database:
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_topic ON assets(kind, removed, category, topic, group_id)")
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_kind_version ON assets(kind, first_version)")
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_favorite ON assets(kind, removed) WHERE favorite=1")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_assets_role ON assets(role) WHERE role IS NOT NULL")
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_group ON assets(group_id) WHERE group_id IS NOT NULL")
         category.rebuild(self)
 

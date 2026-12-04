@@ -15,6 +15,7 @@ from . import settings as settings_mod
 from .category import CATEGORIES, TOPIC_ORDER
 from .db import get_db
 from .jobs import jobs
+from .roles import ROLES
 
 app = FastAPI(title="ZZZ 素材库", version=__version__)
 KIND_SOURCE = {"image": "blk", "audio": "pck", "video": "usm"}
@@ -185,7 +186,7 @@ def _asset_dict(row) -> dict:
     return a
 
 
-def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category="", topic="", merge=False):
+def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category="", topic="", merge=False, role=""):
     where, params = ["kind=?"], [kind]
     where.append("removed=1" if removed else "removed=0")
     if category:
@@ -194,6 +195,9 @@ def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category=""
     if topic:
         where.append("(topic=? OR topic LIKE ?)")
         params += [topic, topic + "/%"]
+    if role:
+        where.append("role=?")
+        params.append(role)
     if q:
         for word in q.split():
             like = f"%{word}%"
@@ -234,7 +238,10 @@ SORTS = {
 }
 
 
-def _order(kind: str, sort: str, topic: str = "") -> str:
+def _order(kind: str, sort: str, topic: str = "", role: str = "") -> str:
+    if role and not topic and sort == "folder":
+        # 一个角色的图：先立绘、头像，再其他界面图，最后是贴图
+        return "category<>'ui', topic<>'role/全身立绘', topic NOT LIKE 'role/%', category, topic, name COLLATE NOCASE, id"
     # 同一段剧情的图散在很多目录里，按名字排才是剧情顺序
     order = SORTS["name"] if topic and sort == "folder" else SORTS.get(sort, SORTS["folder"])
     if kind == "audio":
@@ -254,16 +261,17 @@ def list_assets(
     removed: bool = False,
     category: str = "",
     topic: str = "",
+    role: str = "",
     merge: bool = False,
     sort: str = "folder",
     offset: int = 0,
     limit: int = Query(100, le=500),
 ):
     db = DB()
-    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge)
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge, role)
     total = db.one(f"SELECT COUNT(*) n FROM assets WHERE {where}", params)["n"]
     rows = db.query(
-        f"SELECT {ASSET_FIELDS} FROM assets WHERE {where} ORDER BY {_order(kind, sort, topic)} LIMIT ? OFFSET ?",
+        f"SELECT {ASSET_FIELDS} FROM assets WHERE {where} ORDER BY {_order(kind, sort, topic, role)} LIMIT ? OFFSET ?",
         (*params, limit, offset),
     )
     items = [_asset_dict(r) for r in rows]
@@ -294,16 +302,17 @@ def list_asset_ids(
     removed: bool = False,
     category: str = "",
     topic: str = "",
+    role: str = "",
     merge: bool = False,
 ):
     """当前筛选条件下的全部 id，用于“全选”。"""
-    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge)
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge, role)
     return [r["id"] for r in DB().query(f"SELECT id FROM assets WHERE {where} LIMIT 200000", params)]
 
 
 @app.get("/api/folders")
-def folders(kind: str = "image", category: str = "", topic: str = ""):
-    where, params = _filters(kind, "", "", None, False, "", "", False, category, topic)
+def folders(kind: str = "image", category: str = "", topic: str = "", role: str = ""):
+    where, params = _filters(kind, "", "", None, False, "", "", False, category, topic, role=role)
     rows = DB().query(f"SELECT folder, COUNT(*) n FROM assets WHERE {where} GROUP BY folder", params)
     return [{"path": r["folder"], "count": r["n"]} for r in rows]
 
@@ -314,7 +323,7 @@ def _topic_rank(topic: str) -> int:
 
 
 @app.get("/api/stats")
-def stats(kind: str = "image", merge: bool = False):
+def stats(kind: str = "image", merge: bool = False, role: str = ""):
     db = DB()
     counts = {r["kind"]: r["n"] for r in db.query("SELECT kind, COUNT(*) n FROM assets WHERE removed=0 GROUP BY kind")}
     baseline = db.one("SELECT value FROM meta WHERE key='baseline_version'")
@@ -329,7 +338,8 @@ def stats(kind: str = "image", merge: bool = False):
     topics: dict = {}
     for r in db.query(
         f"SELECT category, topic, {'SUM(COALESCE(group_id=id, 1))' if merge else 'COUNT(*)'} n"
-        " FROM assets WHERE kind='image' AND removed=0 GROUP BY category, topic"
+        f" FROM assets WHERE kind='image' AND removed=0{' AND role=?' if role else ''} GROUP BY category, topic",
+        (role,) if role else (),
     ):
         categories[r["category"]] = categories.get(r["category"], 0) + r["n"]
         if r["topic"]:
@@ -343,6 +353,28 @@ def stats(kind: str = "image", merge: bool = False):
         "versions": versions,
         "library": str(S().library_path),
     }
+
+
+@app.get("/api/roles")
+def list_roles():
+    """素材库里有图的角色，附一张头像。"""
+    db = DB()
+    counts = {r["role"]: r["n"] for r in db.query(
+        "SELECT role, COUNT(*) n FROM assets WHERE role IS NOT NULL AND kind='image' AND removed=0"
+        " AND (group_id IS NULL OR group_id=id) GROUP BY role"
+    )}
+    icons = {r["name"]: {"id": r["id"], "size": r["size"]} for r in db.query(
+        "SELECT name, id, size FROM assets WHERE role IS NOT NULL AND kind='image' AND removed=0"
+        " AND (name LIKE 'IconRoleCircle%' OR name LIKE 'IconRoleGeneral%')"
+    )}
+    general = {"belle": "Bell", "wise": "Wise"}  # 主角没有圆形头像
+    return [
+        {
+            "id": r.id, "name": r.name, "codes": r.codes, "n": counts[r.id],
+            "icon": icons.get(f"IconRoleCircle{r.icon:02}.png") or icons.get(f"IconRoleGeneral{general.get(r.id)}.png"),
+        }
+        for r in ROLES if r.id in counts
+    ]
 
 
 def _get_asset(asset_id: int):
