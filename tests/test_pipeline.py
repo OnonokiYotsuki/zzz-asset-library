@@ -486,9 +486,12 @@ def test_unpack_selected_topics(env, monkeypatch):
     assert c.post("/api/job/unpack", json={"kinds": ["image"], "categories": ["ui/没有这个"]}).status_code == 400
     assert run(["ui/role", "model/敌人"]) == ["IconRole01.png", "Monster_A_D.png"]
     assert c.get("/api/settings").json()["image_categories"] == ["ui/role", "model/敌人"]
+    missing = c.get("/api/stats").json()["missing"]
+    assert {"ui/misc", "model/道具"} <= set(missing) and not {"ui/role", "model/敌人"} & set(missing)
     # 多勾了自动补上；少勾后强制重做，没勾的保留
     assert run(["ui", "model/敌人"]) == ["Btn_Ok.png", "IconRole01.png", "Monster_A_D.png"]
     assert run(["model/道具"], force=True) == ["Btn_Ok.png", "Device_B_D.png", "IconRole01.png", "Monster_A_D.png"]
+    assert not {"ui/misc", "ui/role", "model/敌人"} & set(c.get("/api/stats").json()["missing"])  # 没选但以前解过
 
     # 一个种类的小类全选上，就记成整个种类
     types = c.get("/api/image-types").json()

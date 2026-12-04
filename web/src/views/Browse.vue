@@ -12,13 +12,13 @@
 
     <section ref="box" class="shelves" @scroll.passive="onScroll">
       <div ref="panel">
-        <nav v-if="groups.length" class="groups" aria-label="分类"><router-link v-for="g in groups" :key="g.id" :to="link(g)" :aria-current="g === group || null" :title="g.hint">{{ g.name }}</router-link></nav>
+        <nav v-if="groups.length" class="groups" aria-label="分类"><router-link v-for="g in groups" :key="g.id" :to="g.missing ? '/unpack' : link(g)" :class="{ missing: g.missing }" :aria-current="g === group || null" :title="g.missing ? MISSING : g.hint">{{ g.name }}</router-link></nav>
         <nav v-if="group?.secs.length" class="subs" aria-label="子分类">
           <div class="sec"><router-link :to="link(group)" :aria-current="!topic || null">全部</router-link></div>
           <div v-for="(s, i) in group.secs" :key="i" class="sec">
             <h3 v-if="s.name">{{ s.name }}</h3>
             <router-link v-if="s.all" :to="link(group, s.all.id)" :aria-current="topic === s.all.id || null">全部</router-link>
-            <router-link v-for="t in s.subs" :key="t.id" :to="link(group, t.id)" :aria-current="topic === t.id || null" :title="`${t.name}，${num(t.count)} 个`">{{ t.label }}</router-link>
+            <router-link v-for="t in s.subs" :key="t.id" :to="t.count ? link(group, t.id) : '/unpack'" :class="{ missing: !t.count }" :aria-current="topic === t.id || null" :title="t.count ? `${t.name}，${num(t.count)} 个` : MISSING">{{ t.label }}</router-link>
           </div>
         </nav>
       </div>
@@ -81,6 +81,7 @@ const PAGER = {
   itemSizeMedium: '36px', itemBorderRadius: '18px', itemPaddingMedium: '0 8px', itemBorder: '0', itemBorderActive: '0', itemBorderDisabled: '0', itemColorDisabled: 'transparent', buttonBorder: '0', buttonBorderHover: '0', buttonBorderPressed: '0',
   itemColorHover: '#d8d8d8', itemColorActive: '#111', itemColorActiveHover: '#111', itemTextColorActive: '#d8fa00', itemTextColorHover: '#111', itemTextColorPressed: '#111',
 }
+const MISSING = '还没解包，点一下去解包'
 const KIND_NAMES = { image: '图片', audio: '音频', video: '视频' }
 const route = useRoute()
 const router = useRouter()
@@ -99,7 +100,7 @@ const link = (g, t) => ({
   params: { ...(role.value ? { role: role.value } : { kind: g.q.kind }), group: g.id, topic: t || '' },
   query: { ...route.query, folder: undefined, page: undefined },
 })
-const order = computed(() => (group.value?.secs.length ? ['', ...group.value.secs.flatMap((s) => s.subs.map((t) => t.id))] : []))
+const order = computed(() => (group.value?.secs.length ? ['', ...group.value.secs.flatMap((s) => s.subs.filter((t) => t.count).map((t) => t.id))] : []))
 const turn = (d) => router.push(link(group.value, order.value[(Math.max(0, order.value.indexOf(topic.value)) + d + order.value.length) % order.value.length]))
 const heading = computed(() => {
   const all = (group.value?.secs || []).flatMap((s) => [...(s.all ? [s.all] : []), ...s.subs])
@@ -110,7 +111,13 @@ async function build(kind, id) {
   const stats = (k) => api.get('/api/stats', { kind: k, merge: merge.value, role: id })
   const some = (counts) => Object.entries(counts || {}).filter(([, n]) => n > 0)
   const make = (s, k, c, name, hint) => ({ id: c, name, hint, q: { kind: k, category: c, role: id }, secs: sections(some(s.topics[c])) })
-  const textures = (s) => IMAGE_CATEGORIES.slice(1).filter((c) => s.categories[c.value]).map((c) => make(s, 'image', c.value, c.label, c.hint))
+  // 没解包的小类排在后面，数量是 0；整类都没有的只留一个灰色按钮
+  const missing = (s, c) => (s.missing || []).filter((u) => u.startsWith(c + '/')).map((u) => [u.slice(c.length + 1), 0])
+  const textures = (s) => IMAGE_CATEGORIES.slice(1).map((c) => {
+    if (!s.categories[c.value]) return missing(s, c.value).length && { id: c.value, name: c.label, missing: true }
+    const g = make(s, 'image', c.value, c.label, c.hint)
+    return { ...g, secs: sections([...some(s.topics[c.value]), ...missing(s, c.value)]) }
+  }).filter(Boolean)
   const added = (s) => s.versions.filter((v) => v.version !== s.baseline)
   if (id) {
     const [im, au] = await Promise.all([stats('image'), stats('audio')])
@@ -124,9 +131,11 @@ async function build(kind, id) {
     const ui = some(s.topics.ui)
     out = IMAGE_TOPICS.map((t) => {
       const mine = ui.filter(([x]) => x.split('/')[0] === t.value)
-      return mine.length && { id: t.value, name: t.label, hint: t.hint, q: { kind, category: 'ui', topic: t.value }, secs: sections(mine) }
+      if (!mine.length) return s.missing?.includes(`ui/${t.value}`) && { id: t.value, name: t.label, missing: true }
+      return { id: t.value, name: t.label, hint: t.hint, q: { kind, category: 'ui', topic: t.value }, secs: sections(mine) }
     }).filter(Boolean)
     out.push(...textures(s))
+    if (out.every((g) => g.missing)) out = []
   } else {
     out = Object.keys(s.categories).map((c) => make(s, kind, c, c))
   }
@@ -166,7 +175,7 @@ async function apply() {
     building.value = false
   }
   // 没指定时先看第一个具体的分类，不看“全部”
-  group.value = groups.value.find((x) => x.id === g) || groups.value.find((x) => x.id !== 'all') || null
+  group.value = groups.value.find((x) => x.id === g && !x.missing) || groups.value.find((x) => x.id !== 'all' && !x.missing) || null
   topic.value = group.value?.id === g ? t : ''
   if (!group.value) return
   const now = JSON.stringify([query(), sort.value])
@@ -317,6 +326,8 @@ onUnmounted(() => { removeEventListener('keydown', onKey); offJob() })
 .groups a { height: 36px; padding: 0 15px; border-radius: 18px; font-size: 15px; font-weight: 900; line-height: 36px; }
 .groups a:hover { background: rgb(0 0 0 / .12); }
 .groups a[aria-current] { background: #111; color: #fff; }
+.groups .missing { color: rgb(0 0 0 / .38); }
+.subs .missing { color: #a5a5a5; }
 .subs { display: flex; flex-wrap: wrap; gap: 8px 26px; padding: 14px 30px; background: #fff; }
 .sec { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
 .sec h3 { margin-right: 5px; font-size: 14px; color: var(--text-dim); white-space: nowrap; }

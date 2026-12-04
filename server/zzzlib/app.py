@@ -395,6 +395,12 @@ def stats(kind: str = "image", merge: bool = False, role: str = ""):
     def rank(cat: str, topic: str):
         return rules.rank(cat, topic) if rules else _topic_rank(topic)
 
+    # 没选来解包、也没有图片的小类，界面上显示成灰色。“角色模型”是从“角色”里分出来的
+    missing: list = []
+    if kind == "image" and not role:
+        chosen = category.expand(S().image_categories)
+        have = {f"{cat}/{t.split('/')[0].removesuffix('模型').strip()}" for cat, ts in topics.items() for t in ts}
+        missing = [u for units in category.UNITS.values() for u in units if u not in chosen and u not in have]
     topics = {cat: dict(sorted(t.items(), key=lambda x: rank(cat, x[0]))) for cat, t in topics.items()}
     if rules:  # 视频和音频的种类直接按这个顺序显示
         categories = dict(sorted(categories.items(), key=lambda x: rank(x[0], next(iter(topics[x[0]])))))
@@ -402,6 +408,7 @@ def stats(kind: str = "image", merge: bool = False, role: str = ""):
         "counts": counts,
         "categories": categories,
         "topics": topics,
+        "missing": missing,
         "favorites": favs,
         "baseline": baseline["value"] if baseline else None,
         "versions": versions,
