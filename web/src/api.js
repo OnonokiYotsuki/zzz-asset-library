@@ -81,3 +81,6 @@ export const IMAGE_CATEGORIES = [
   { value: 'light', label: '光照和环境', hint: '光照贴图、高度图' },
   { value: 'other', label: '其他', hint: '色带、无名小图和认不出的' },
 ]
+
+// 缩略图长期缓存，图片更新后大小会变，网址也跟着变
+export const thumbUrl = (a) => `/api/assets/${a.id}/thumb?v=${a.size}`

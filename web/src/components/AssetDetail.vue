@@ -1,8 +1,15 @@
 <template>
   <n-drawer :show="id != null" @update:show="(v) => !v && emit('update:id', null)" :width="460" placement="right">
-    <n-drawer-content v-if="a" :title="a.note || a.name" closable>
+    <n-drawer-content v-if="a" closable>
+      <template #header>
+        <div class="head">
+          <n-button size="tiny" quaternary title="上一个（←）" @click="emit('step', -1)">‹</n-button>
+          <n-button size="tiny" quaternary title="下一个（→）" @click="emit('step', 1)">›</n-button>
+          <span class="ellipsis" :title="a.name">{{ a.note || a.name }}</span>
+        </div>
+      </template>
       <div v-if="a.kind === 'image'" class="preview checker" :class="{ zoom }" @click="zoom = !zoom">
-        <img :src="`/api/assets/${a.id}/file`" :alt="a.name" />
+        <img :key="a.id" :src="imgSrc" :alt="a.name" :style="imgStyle" />
       </div>
       <template v-else-if="a.kind === 'video'">
         <div v-if="a.video_playable" class="video-wrap">
@@ -76,14 +83,14 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   NButton, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NSelect, NTag, useMessage,
 } from 'naive-ui'
-import { api, formatDuration, formatSize, IMAGE_CATEGORIES } from '../api'
+import { api, formatDuration, formatSize, IMAGE_CATEGORIES, thumbUrl } from '../api'
 
 const props = defineProps({ id: Number, tags: Array, playingId: Number })
-const emit = defineEmits(['update:id', 'changed', 'tags-changed', 'play'])
+const emit = defineEmits(['update:id', 'changed', 'tags-changed', 'play', 'step'])
 const msg = useMessage()
 const a = ref(null)
 const note = ref('')
@@ -103,14 +110,40 @@ async function onVideoError() {
 const categoryLabel = computed(() => IMAGE_CATEGORIES.find((c) => c.value === a.value?.category)?.label || '-')
 const tagOptions = computed(() => (props.tags || []).map((t) => ({ label: t.name, value: t.name })))
 
+// 大图先显示缩略图，原图加载好再换上
+const imgSrc = ref('')
+const imgStyle = computed(() => {
+  const { width: w, height: h } = a.value
+  return zoom.value || !w || !h ? {} : { width: `min(100%, ${w}px, ${Math.round((420 * w) / h)}px)` }
+})
+function showImage(asset) {
+  const full = `/api/assets/${asset.id}/file`
+  imgSrc.value = thumbUrl(asset)
+  const img = new Image()
+  img.onload = () => { if (a.value?.id === asset.id) imgSrc.value = full }
+  img.src = full
+}
+
+function onKey(e) {
+  if (props.id == null || e.ctrlKey || e.altKey || e.metaKey) return
+  if (e.target.closest?.('input, textarea, video, [contenteditable]')) return
+  const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
+  if (d) { e.preventDefault(); emit('step', d) }
+}
+onMounted(() => window.addEventListener('keydown', onKey))
+onUnmounted(() => window.removeEventListener('keydown', onKey))
+
 watch(() => props.id, async (id) => {
   zoom.value = false
   videoLoading.value = true
   videoError.value = ''
   if (id == null) return
   try {
-    a.value = await api.get(`/api/assets/${id}`)
-    note.value = a.value.note
+    const asset = await api.get(`/api/assets/${id}`)
+    if (props.id !== id) return // 连续切换时丢掉过时的结果
+    a.value = asset
+    note.value = asset.note
+    if (asset.kind === 'image') showImage(asset)
   } catch (e) {
     msg.error(e.message)
   }
@@ -155,6 +188,7 @@ async function reveal() {
 .preview img { max-width: 100%; max-height: 420px; object-fit: contain; }
 .preview.zoom { max-height: none; overflow: auto; cursor: zoom-out; display: block; }
 .preview.zoom img { max-width: none; max-height: none; }
+.head { display: flex; align-items: center; gap: 4px; max-width: 370px; }
 .video-wrap video { width: 100%; max-height: 420px; background: #000; border-radius: 8px; }
 .center { text-align: center; padding: 6px; }
 .bad { color: #e88080; }

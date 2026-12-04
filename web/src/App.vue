@@ -17,7 +17,9 @@
             </div>
           </header>
           <main class="main">
-            <router-view />
+            <router-view v-slot="{ Component }">
+              <keep-alive include="Library"><component :is="Component" /></keep-alive>
+            </router-view>
           </main>
         </div>
       </n-dialog-provider>
@@ -69,7 +71,8 @@ onUnmounted(() => clearInterval(timer))
 </script>
 
 <style scoped>
-.shell { display: flex; flex-direction: column; height: 100%; color: #e8e8ea; }
+/* 外层的 n-config-provider 没有高度，用 100% 会被内容撑开，列表就会一直加载下去 */
+.shell { display: flex; flex-direction: column; height: 100vh; color: #e8e8ea; }
 .top {
   display: flex; align-items: center; gap: 28px; height: 52px; padding: 0 20px;
   background: #0c0d0f; border-bottom: 1px solid var(--border); flex-shrink: 0;

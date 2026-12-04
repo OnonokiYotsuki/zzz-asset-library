@@ -111,6 +111,8 @@ class Database:
                 if name not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_category ON assets(kind, removed, category)")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_assets_kind_version ON assets(kind, first_version)")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_assets_favorite ON assets(kind, removed) WHERE favorite=1")
         category.rebuild(self)
 
     def connect(self) -> sqlite3.Connection:

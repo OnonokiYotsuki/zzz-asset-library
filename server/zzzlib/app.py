@@ -373,7 +373,7 @@ def asset_thumb(asset_id: int):
     a = _get_asset(asset_id)
     if a["kind"] != "image":
         raise HTTPException(400, "不是图片")
-    return FileResponse(media.thumbnail(S(), a), headers={"Cache-Control": "max-age=86400"})
+    return FileResponse(media.thumbnail(S(), a), headers={"Cache-Control": "max-age=31536000, immutable"})
 
 
 @app.get("/api/assets/{asset_id}/file")
