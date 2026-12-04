@@ -85,11 +85,18 @@ def animated_thumbnail(settings: Settings, db: Database, asset) -> Path:
     size = (max(1, round(grid.w * scale)), max(1, round(grid.h * scale)))
     step = -(-grid.count // 48)  # 帧太多时跳着取，播放时长不变
     with Image.open(src) as im:
-        first, *rest = frames.split(im, grid, size, step)
+        images = list(frames.split(im, grid, size, step))
+    return _save_webp(images, out, 1000 * step / frames.default_fps(grid), quality=70, method=2)
+
+
+def _save_webp(images: list, out: Path, duration: float, **options) -> Path:
+    """存成循环播放的 webp 动图，duration 是每帧的毫秒数。"""
     out.parent.mkdir(parents=True, exist_ok=True)
+    # 每帧只能是整毫秒，按累计时间取整，总时长才准
+    times = [round(duration * i) for i in range(len(images) + 1)]
     with tempfile.NamedTemporaryFile(dir=out.parent, suffix=".tmp", delete=False) as f:
-        first.save(f, "WEBP", save_all=True, append_images=rest, loop=0, quality=70, method=2,
-                   duration=round(1000 * step / frames.default_fps(grid)))
+        images[0].save(f, "WEBP", save_all=True, append_images=images[1:], loop=0,
+                       duration=[b - a for a, b in zip(times, times[1:])], **options)
     os.replace(f.name, out)
     return out
 
@@ -98,19 +105,24 @@ def find_ffmpeg(settings: Settings) -> str | None:
     return str(settings.ffmpeg_path) if settings.ffmpeg_path.is_file() else shutil.which("ffmpeg")
 
 
-def frames_video(settings: Settings, db: Database, asset, fps: int) -> Path:
-    """把序列帧合成 mp4。mp4 不支持透明，透明处填深灰色。"""
+def frames_video(settings: Settings, db: Database, asset, fps: int, fmt: str = "mp4") -> Path:
+    """把序列帧合成 mp4 或 webp 动图。mp4 不支持透明，透明处填深灰色。"""
     grid = frame_grid(settings, db, asset)
     if not grid:
         raise MediaError("没认出每一帧的大小，请先点“调整格子”填写")
     ffmpeg = find_ffmpeg(settings)
-    if not ffmpeg:
+    if fmt == "mp4" and not ffmpeg:
         raise MediaError("合成视频需要 ffmpeg，请到设置里下载")
     key = "_".join(f"{x:g}" for x in (*grid, fps))
-    out = settings.library_path / "cache" / "video" / f"{asset['id']}_{asset['size']}_{key}.mp4"
+    out = settings.library_path / "cache" / "video" / f"{asset['id']}_{asset['size']}_{key}.{fmt}"
     if out.is_file():
         return out
     from PIL import Image
+
+    if fmt == "webp":
+        with Image.open(image_file(settings, asset)) as im:
+            images = list(frames.split(im, grid))
+        return _save_webp(images, out, 1000 / fps, quality=90, method=3)
 
     raw = bytearray()
     with Image.open(image_file(settings, asset)) as im:
@@ -266,10 +278,10 @@ def export_name(asset, ext: str = "") -> str:
 
 
 def resolve_export_file(settings: Settings, db: Database, asset, seq: str = "png") -> Path:
-    """seq 是序列帧的导出格式：png 原图、mp4 视频。认不出格子的导出原图。"""
+    """seq 是序列帧的导出格式：png 原图、mp4 视频、webp 动图。认不出格子的导出原图。"""
     if asset["kind"] == "image":
         if seq != "png" and asset["category"] == "seq" and (grid := frame_grid(settings, db, asset)):
-            return frames_video(settings, db, asset, frames.default_fps(grid))
+            return frames_video(settings, db, asset, frames.default_fps(grid), seq)
         return image_file(settings, asset)
     if asset["kind"] == "video":
         if settings.hoyo_usm_command():

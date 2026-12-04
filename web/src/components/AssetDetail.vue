@@ -51,7 +51,11 @@
         <n-button size="small" :type="a.favorite ? 'primary' : 'default'" @click="toggleFav">
           {{ a.favorite ? '★ 已收藏' : '☆ 收藏' }}
         </n-button>
-        <n-button v-if="a.category === 'seq' && anim" size="small" :loading="making" @click="downloadVideo">下载视频</n-button>
+        <n-button v-if="a.category === 'seq' && anim" size="small" :loading="making === 'mp4'" :disabled="!!making" @click="downloadVideo('mp4')">下载视频</n-button>
+        <n-button
+          v-if="a.category === 'seq' && anim" size="small" :loading="making === 'webp'" :disabled="!!making"
+          title="webp 格式，保留透明背景" @click="downloadVideo('webp')"
+        >下载动图</n-button>
         <n-button size="small" tag="a" :href="`/api/assets/${a.id}/file?download=true`">
           {{ a.kind === 'video' ? (a.video_playable ? '下载 mp4' : '下载原始 .usm') : a.category === 'seq' ? '下载原图' : '下载' }}
         </n-button>
@@ -111,25 +115,25 @@ const note = ref('')
 const zoom = ref(false)
 const sheet = ref(false) // 序列帧：看整张图，不播放
 const anim = ref(null) // 序列帧认出格子后的播放速度 { fps }
-const making = ref(false)
-async function downloadVideo() {
-  const url = `/api/assets/${a.value.id}/video?fps=${anim.value.fps}`
-  making.value = true
+const making = ref('') // 正在生成的格式
+async function downloadVideo(fmt) {
+  const url = `/api/assets/${a.value.id}/video?fps=${anim.value.fps}&fmt=${fmt}`
+  making.value = fmt
   try {
-    // 先等视频合成好，出错时能看到原因
+    // 先等文件生成好，出错时能看到原因
     const r = await fetch(url)
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || '视频合成失败')
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || '生成失败')
     const blob = URL.createObjectURL(await r.blob())
     const name = /filename(?:\*=utf-8''|=")([^;"]+)/i.exec(r.headers.get('content-disposition'))?.[1]
     const link = Object.assign(document.createElement('a'), {
-      href: blob, download: name ? decodeURIComponent(name) : `${a.value.name.replace(/\.png$/, '')}.mp4`,
+      href: blob, download: name ? decodeURIComponent(name) : `${a.value.name.replace(/\.png$/, '')}.${fmt}`,
     })
     link.click()
     setTimeout(() => URL.revokeObjectURL(blob), 60000)
   } catch (e) {
     msg.error(e.message)
   } finally {
-    making.value = false
+    making.value = ''
   }
 }
 const videoLoading = ref(true)

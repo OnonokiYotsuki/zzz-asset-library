@@ -54,6 +54,7 @@ export function formatDuration(sec) {
 // 序列帧的导出格式，多选工具栏里选
 export const SEQ_FORMATS = [
   { value: 'mp4', label: '序列帧导出视频' },
+  { value: 'webp', label: '序列帧导出动图' },
   { value: 'png', label: '序列帧导出原图' },
 ]
 const savedFormat = localStorage.getItem('zzz.seqFormat')

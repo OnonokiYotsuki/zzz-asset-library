@@ -490,6 +490,13 @@ def test_frames(env, monkeypatch):
     assert c.put(url + "/frames", json={}).json()["grid"]["count"] == 10
     assert c.get(url).json()["frames"] == ""
 
+    r = c.get(url + "/video?fps=24&fmt=webp")
+    assert "HIA_Seq_001.webp" in r.headers["content-disposition"]
+    with Image.open(io.BytesIO(r.content)) as im:
+        assert im.n_frames == 10
+    with zipfile.ZipFile(io.BytesIO(c.post("/api/export/zip", json={"ids": [a["id"]], "seq": "webp"}).content)) as z:
+        assert Path(z.namelist()[0]).name == "HIA_Seq_001.webp"
+
     if media.find_ffmpeg(s):
         r = c.get(url + "/video?fps=12")
         assert r.status_code == 200 and r.content[4:8] == b"ftyp" and "HIA_Seq_001.mp4" in r.headers["content-disposition"]

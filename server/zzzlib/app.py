@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
@@ -463,11 +464,11 @@ def put_frames(asset_id: int, data: dict = Body(...)):
 
 
 @app.get("/api/assets/{asset_id}/video")
-def asset_frames_video(asset_id: int, fps: int = Query(24, ge=1, le=60)):
-    """把序列帧下载成 mp4。"""
+def asset_frames_video(asset_id: int, fps: int = Query(24, ge=1, le=60), fmt: Literal["mp4", "webp"] = "mp4"):
+    """把序列帧下载成 mp4，或保留透明背景的 webp 动图。"""
     a = _get_frames_asset(asset_id)
-    path = media.frames_video(S(), DB(), a, fps)
-    return FileResponse(path, filename=media.export_name(a, ".mp4").split("/")[-1])
+    path = media.frames_video(S(), DB(), a, fps, fmt)
+    return FileResponse(path, filename=media.export_name(a, f".{fmt}").split("/")[-1])
 
 
 @app.get("/api/assets/{asset_id}/file")
@@ -544,6 +545,13 @@ def _assets_by_ids(ids: list[int]):
     return out
 
 
+def _seq_format(data: dict) -> str:
+    seq = data.get("seq", "png")
+    if seq not in ("png", "mp4", "webp"):
+        raise HTTPException(400, "不支持的序列帧格式")
+    return seq
+
+
 @app.post("/api/export/folder")
 def export_folder(data: dict = Body(...)):
     ids = [int(i) for i in data.get("ids", [])]
@@ -551,7 +559,7 @@ def export_folder(data: dict = Body(...)):
         raise HTTPException(400, "没有选择素材")
     s = S()
     assets = _assets_by_ids(ids)
-    seq = data.get("seq", "png")
+    seq = _seq_format(data)
     # 合成视频比复制文件慢得多，几个就放到后台
     if len(assets) <= (50 if seq == "png" else 10):
         return media.export_to_folder(s, DB(), assets, seq=seq)
@@ -576,7 +584,7 @@ def export_zip(data: dict = Body(...)):
         raise HTTPException(400, "没有选择素材")
     if len(ids) > 5000:
         raise HTTPException(400, "一次最多打包 5000 个，请用“导出到文件夹”")
-    path, res = media.export_zip(S(), DB(), _assets_by_ids(ids), seq=data.get("seq", "png"))
+    path, res = media.export_zip(S(), DB(), _assets_by_ids(ids), seq=_seq_format(data))
     if res["ok"] == 0:
         raise HTTPException(422, "全部导出失败：" + (res["failed"][0]["error"] if res["failed"] else ""))
     return FileResponse(path, filename="zzz_assets.zip", headers={"X-Export-Failed": str(len(res["failed"]))})
