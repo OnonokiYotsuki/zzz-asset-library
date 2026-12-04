@@ -329,8 +329,7 @@ def test_install_buttons_have_backend(env):
     from zzzlib import tools
 
     vue = (ROOT / "web/src/views/Settings.vue").read_text("utf-8")
-    ids = set(re.findall(r"id: '(\w+)'", re.search(r"const TOOLS = \[(.*?)
-\]", vue, re.S)[1]))
+    ids = set(re.findall(r"id: '(\w+)'", re.search(r"const TOOLS = \[(.*?)\n\]", vue, re.S)[1]))
     assert "ffmpeg" in ids
     assert ids <= set(tools.TOOLS) | {"hoyo_usm", "voices"}
 
