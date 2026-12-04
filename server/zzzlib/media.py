@@ -86,9 +86,9 @@ def image_file(settings: Settings, asset) -> Path:
 
 
 def frame_grid(settings: Settings, db: Database, asset) -> frames.Grid | None:
-    """序列帧的格子。识别一次就记进数据库，图片更新后（大小会变）重新识别。"""
+    """序列帧的格子。识别一次就记进数据库，图片更新后（大小会变）或识别方法改了就重新识别。"""
     saved = json.loads(asset["frames"] or "{}")
-    if saved.get("size") == asset["size"]:
+    if saved.get("size") == asset["size"] and (saved["manual"] or saved.get("version") == frames.VERSION):
         return frames.Grid(*saved["grid"]) if saved["grid"] else None
     from PIL import Image
 
@@ -99,7 +99,7 @@ def frame_grid(settings: Settings, db: Database, asset) -> frames.Grid | None:
 
 
 def save_frame_grid(db: Database, asset, grid: frames.Grid | None, manual: bool = False) -> None:
-    data = json.dumps({"size": asset["size"], "grid": grid, "manual": manual})
+    data = json.dumps({"size": asset["size"], "grid": grid, "manual": manual, "version": frames.VERSION})
     with db.write() as c:
         c.execute("UPDATE assets SET frames=? WHERE id=?", (data, asset["id"]))
 

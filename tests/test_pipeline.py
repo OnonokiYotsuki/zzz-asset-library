@@ -596,6 +596,10 @@ def test_frames(env, monkeypatch):
     assert frames.detect(Image.new("RGBA", (256, 256), "red")) is None
     assert frames.detect(Image.new("RGBA", (384, 192)), "loot_5_die_size_256_256_8f.png") == (96, 96, 4, 8)
     assert frames.detect(Image.new("RGBA", (512, 512)), "weapon_8_single_size_512_512_1f.png") is None
+    # 转圈的画面隔 5 行最像，但每一行处都像，一行才是一帧
+    dips = [frames.Dip(x, x, p) for x, p in ((128, 0.57), (256, 0.61), (384, 0.76), (511, 0.59), (640, 0.36))]
+    assert frames._single(dips, dips[-1]).lag == 128
+    assert frames._single(dips[1:], dips[-1]).lag == 640
 
     tmp, settings = env
     game = make_game(tmp, {"1.blk": "Texture2D/HIA_Seq_001.png|512|512\nTexture2D/Wall_D.png|16|16"})

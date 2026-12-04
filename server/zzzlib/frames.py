@@ -9,6 +9,7 @@ from typing import NamedTuple
 
 from PIL import Image, ImageChops
 
+VERSION = 2  # 改了识别方法就加一，已经存下的结果会重新识别；api.js 的 cardUrl 也要改
 SIZE = 1024  # 在缩小的图上识别就够准了
 RATIOS = (188 / 256, 1)  # 游戏里最常见的格子高宽比
 BLANK = 5  # 和底色相差不到这么多（0–255）就算空白
@@ -54,6 +55,15 @@ def _smallest(dips: list[Dip], slack: float) -> Dip | None:
     """差不多明显的里面取最小的：平移两格、三格时也会变小。"""
     best = min((x.p for x in dips), default=0)
     return next((x for x in dips if x.p <= best + slack), None)
+
+
+def _single(dips: list[Dip], found: Dip) -> Dip:
+    """画面会转圈时，隔几格反而最像。如果它的每一等份处也都明显变小，一等份才是一格。"""
+    for k in range(round(found.lag / 8), 1, -1):
+        parts = [next((x for x in dips if abs(x.lag - found.lag * i / k) <= 1.5 and x.p < 0.8), None) for i in range(1, k)]
+        if all(parts):
+            return parts[0]
+    return found
 
 
 def _refine(dips: list[Dip], first: Dip) -> float:
@@ -130,6 +140,7 @@ def detect(im: Image.Image, name: str = "") -> Grid | None:
         int(used * 0.67),
     )
     strong = _smallest(ys, 0.12)
+    strong = strong and _single(ys, strong)
     usual = [r * cw for r in RATIOS if _fits(used, r * cw)]
     ch = next((x for x in usual if any(abs(y.lag - x) <= 1.5 and y.p < 0.95 for y in ys)), None)
     if not ch and is_tv and cw == tv_w and not (strong and strong.p < 0.3):
