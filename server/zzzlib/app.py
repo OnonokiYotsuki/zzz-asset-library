@@ -303,6 +303,11 @@ def folders(kind: str = "image", category: str = "", topic: str = ""):
     return [{"path": r["folder"], "count": r["n"]} for r in rows]
 
 
+def _topic_rank(topic: str) -> int:
+    """按规则里的顺序；“其他”不在规则里，排最后。"""
+    return TOPIC_ORDER.get(topic, TOPIC_ORDER.get(topic.split("/")[0], len(TOPIC_ORDER)))
+
+
 @app.get("/api/stats")
 def stats(kind: str = "image", merge: bool = False):
     db = DB()
@@ -323,11 +328,11 @@ def stats(kind: str = "image", merge: bool = False):
     ):
         categories[r["category"]] = categories.get(r["category"], 0) + r["n"]
         if r["topic"]:
-            topics[r["topic"]] = r["n"]
+            topics.setdefault(r["category"], {})[r["topic"]] = r["n"]
     return {
         "counts": counts,
         "categories": categories,
-        "topics": dict(sorted(topics.items(), key=lambda x: TOPIC_ORDER.get(x[0], 0))),
+        "topics": {cat: dict(sorted(t.items(), key=lambda x: _topic_rank(x[0]))) for cat, t in topics.items()},
         "favorites": favs,
         "baseline": baseline["value"] if baseline else None,
         "versions": versions,

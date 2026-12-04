@@ -82,7 +82,7 @@ export const IMAGE_CATEGORIES = [
   { value: 'other', label: '其他', hint: '色带、无名小图和认不出的' },
 ]
 
-// 普通图片的小类
+// 普通图片的小类；其他种类的小类名字由后端直接给出（category.py）
 export const IMAGE_TOPICS = [
   { value: 'story', label: '剧情插图', hint: '按剧情代号分开' },
   { value: 'dialog', label: '对话背景', hint: '按地点分开' },

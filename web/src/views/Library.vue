@@ -30,7 +30,7 @@
           >
             {{ c.label }} <span class="dim">{{ stats.categories?.[c.value] || 0 }}</span>
           </div>
-          <div v-if="c.value === 'ui' && category === 'ui'" class="topics">
+          <div v-if="category === c.value && topicTree.length > 1" class="topics">
             <template v-for="t in topicTree" :key="t.value">
               <div
                 class="item" :title="t.hint" :class="{ on: activeTopic === t.value }"
@@ -246,8 +246,8 @@ const PAGE = 120
 const kind = ref(localStorage.getItem('zzz.kind') || 'image')
 const category = ref(localStorage.getItem('zzz.category') ?? 'ui')
 const activeCategory = computed(() => (kind.value === 'image' ? category.value : ''))
-const topic = ref('') // 普通图片的小类，如 story 或 story/C02a
-const activeTopic = computed(() => (activeCategory.value === 'ui' ? topic.value : ''))
+const topic = ref('') // 当前种类的小类，如 story 或 story/C02a
+const activeTopic = computed(() => (activeCategory.value ? topic.value : ''))
 const merge = ref(localStorage.getItem('zzz.merge') !== '0')
 const qInput = ref('')
 const q = ref('')
@@ -290,14 +290,23 @@ const sentinel = ref(null)
 
 const isAll = computed(() => !activeCategory.value && !fav.value && !tag.value && !newIn.value && !updatedIn.value)
 const topicTree = computed(() => {
-  const all = Object.entries(stats.value.topics || {})
-  return IMAGE_TOPICS.map((t) => {
-    const children = all.filter(([k]) => k.startsWith(t.value + '/'))
-      .map(([k, n]) => ({ value: k, label: k.slice(t.value.length + 1), n }))
-    // 剧情和地点按代号排，其他的后端已经排好
-    if (['story', 'dialog'].includes(t.value)) children.sort((x, y) => x.label.localeCompare(y.label, 'en', { numeric: true }))
-    return { ...t, children, n: (stats.value.topics?.[t.value] || 0) + children.reduce((s, c) => s + c.n, 0) }
-  }).filter((t) => t.n)
+  const tops = new Map()
+  for (const [value, n] of Object.entries(stats.value.topics?.[activeCategory.value] || {})) {
+    const [top, sub] = value.split('/')
+    if (!tops.has(top)) {
+      tops.set(top, { value: top, label: top, ...IMAGE_TOPICS.find((t) => t.value === top), children: [], n: 0 })
+    }
+    const t = tops.get(top)
+    t.n += n
+    if (sub) t.children.push({ value, label: sub, n })
+  }
+  for (const t of tops.values()) {
+    // 剧情、地点、角色名按字母排，中文的后端已经排好
+    if (t.children.every((c) => /^[A-Z]\w*$/i.test(c.label))) {
+      t.children.sort((x, y) => x.label.localeCompare(y.label, 'en', { numeric: true }))
+    }
+  }
+  return [...tops.values()]
 })
 const newVersions = computed(() => (stats.value.versions || []).filter((v) => v.version !== stats.value.baseline))
 const tagOptions = computed(() => tags.value.map((t) => ({ label: t.name, value: t.name })))
@@ -324,8 +333,8 @@ function setKind(k) {
 }
 
 function setCategory(c) {
-  // 在小类里点“普通图片”，先回到全部普通图片
-  if (!(activeTopic.value && c === 'ui')) category.value = category.value === c ? '' : c
+  // 在小类里点它所属的种类，先回到整个种类
+  if (!(activeTopic.value && category.value === c)) category.value = category.value === c ? '' : c
   topic.value = ''
   folder.value = ''
 }

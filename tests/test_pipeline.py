@@ -298,6 +298,8 @@ def test_category_rules():
         "Lightmap-3_comp_light.png": "light",
         "sactx-256x256-DXT5-ArcadePage_Packer-1009f34d.png": "atlas",
         "Map3D_Stage_Suburbs_1_1_3.png": "map",
+        "Map3D_Stage_Suburbs_1_5_Area_D.png": "map",
+        "SmallBoss004.png": "seq",
         "Texture2D#8835.png": "other",
     }
     assert {n: classify("_无容器/Texture2D/1", n, sprites) for n in cases} == cases
@@ -404,6 +406,17 @@ def test_topic_rules():
         "C_01.png": "misc",
     }
     assert {n: topic_of(n) for n in cases} == cases
+    cases = {
+        ("model", "Ellen_Body_Map1_D.png"): "角色/Ellen",
+        ("model", "NPC_Male_Size02_Hair_030_001_A.png"): "NPC/男性",
+        ("model", "Roscaelifer_Building_College_05_01_D.png"): "场景/Roscaelifer",
+        ("model", "B_7_HLOD_D.png"): "场景远景",
+        ("seq", "companion_80_attack_size_256_256_8f.png"): "小游戏",
+        ("fx", "Eff_Smoke_083.png"): "烟雾和火焰",
+        ("map", "Map3D_Stage_Suburbs_1_1_3.png"): "关卡/Suburbs",
+        ("other", "whatever.png"): "其他",
+    }
+    assert {k: topic_of(k[1], k[0]) for k in cases} == cases
 
 
 def test_merge_versions(env, monkeypatch):
@@ -417,7 +430,7 @@ def test_merge_versions(env, monkeypatch):
         "Texture2D/Wall_D.png|16|16",
     ])
     # 普通界面图跨文件同名多半是不同的图，名片这类才跨文件合并
-    blocks = {"1.blk": blk, "2.blk": "Sprite/Bg01.png|10|10\nSprite/Callingcard59.png|12|12"}
+    blocks = {"1.blk": blk, "2.blk": "Sprite/Bg01.png|10|10\nSprite/Callingcard59.png|12|12\nTexture2D/Wall_D.png|16|16"}
     game = make_game(tmp, blocks)
     s = settings.save({"game_dir": str(game), "library_dir": str(tmp / "lib"), "animestudio_cli": tool_path(tmp, "fake_animestudio.py")})
     from fastapi.testclient import TestClient
@@ -440,7 +453,7 @@ def test_merge_versions(env, monkeypatch):
     merged = ["Bg01.png", "Bg01.png", "Callingcard59Big.png", "Cover01.png", "CoverSmall01.png", "Wall_D.png"]
     unpack_images()
     assert get()[0] == merged
-    assert c.get("/api/assets").json()["total"] == 10
+    assert c.get("/api/assets").json()["total"] == 11
     names, items = get(topic="collect")
     assert names == ["Callingcard59Big.png"] and items[0]["sizes"] == 3
     assert len(c.get(f"/api/assets/{items[0]['id']}").json()["versions"]) == 5
@@ -448,8 +461,8 @@ def test_merge_versions(env, monkeypatch):
     assert get(q="59Small")[0] == ["Callingcard59Small.png"]  # 只命中小图时也能找到
     assert get(folder="_无容器/Texture2D")[0] == ["Callingcard59.png", "Wall_D.png"]
     st = c.get("/api/stats", params={"merge": True}).json()
-    assert st["categories"] == {"ui": 5, "model": 1} and st["topics"] == {"collect/名片": 1, "misc": 4}
-    assert c.get("/api/stats").json()["topics"]["collect/名片"] == 5
+    assert st["categories"] == {"ui": 5, "model": 1} and st["topics"] == {"ui": {"collect/名片": 1, "misc": 4}, "model": {"其他": 1}}
+    assert c.get("/api/stats").json()["topics"]["ui"]["collect/名片"] == 5
 
     # 旧素材库：重新打开时自动归类
     with db_mod.get_db(s.library_path).write() as w:

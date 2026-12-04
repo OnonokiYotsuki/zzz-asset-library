@@ -119,7 +119,7 @@ async function onVideoError() {
 const categoryLabel = computed(() => {
   const [topic, sub] = (a.value?.topic || '').split('/')
   const label = (list, v) => list.find((c) => c.value === v)?.label
-  return [label(IMAGE_CATEGORIES, a.value?.category), label(IMAGE_TOPICS, topic), sub].filter(Boolean).join(' / ') || '-'
+  return [label(IMAGE_CATEGORIES, a.value?.category), label(IMAGE_TOPICS, topic) || topic, sub].filter(Boolean).join(' / ') || '-'
 })
 // 完全一样的版本只列一个，所以按内容而不是 id 判断
 const isCurrent = (v) => ['name', 'width', 'height', 'size'].every((k) => v[k] === a.value[k])

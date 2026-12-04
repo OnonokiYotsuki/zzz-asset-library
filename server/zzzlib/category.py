@@ -4,7 +4,8 @@
   1. 游戏为界面用图都做了 Sprite，所以 Sprite 和与它同名的 Texture2D 就是普通图片
   2. 其余的看文件名
 
-普通图片再按文件名分成小类（topic），并把同一张图的不同版本归到一组（group_id）。
+每个种类再按文件名分成小类（topic）。
+普通图片里，同一张图的不同版本归到一组（group_id），其他种类只合并完全一样的图。
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
 ALL = frozenset(CATEGORIES)
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
-RULES_VERSION = "3"
+RULES_VERSION = "4"
 
 # 按顺序匹配，先命中先算。这些正则也会传给 AnimeStudio（.NET），只用两边通用的写法
 NAME_RULES = [
@@ -24,65 +25,134 @@ NAME_RULES = [
     ("atlas", r"^(sactx|UISpine)"),
     ("fx", r"^(Eff|VX|FX|VFX)_"),
     ("seq", r"^(EventIcon|EvenIcon|EventState|EventEState|EventVideo|BigTV|TV_)|_[0-9]+f$"),
-    ("model", r"_HLOD_|_[DNMAHCB]$"),
     ("map", r"^Map3D"),
+    ("model", r"_HLOD_|_[DNMAHCB]$"),
     ("seq", r"^(Seq|AbyssS2_Relic|VR_|HollowItem|SquareScreen|InterKnotPostSeq|Gen_|InLevel_|MainStreet_"
-            r"|Bomberman|Railroad|ActivityHadalZone|NepsScreen|Zenkov_Collection_)|_Seq(_|$)|_(Idle|Loop|Start|End)$"),
+            r"|Bomberman|Railroad|ActivityHadalZone|NepsScreen|Zenkov_Collection_|(Ex)?(Small|Big)Boss[0-9]|Gacha_)|_Seq(_|$)|_(Idle|Loop|Start|End)$"),
     ("ui", r"^(Chapter|Icon|item_|GeneralPageBG|InterKnotPageBG|Mindscape|MainStoryBackground)"),
 ]
 _compiled = [(cat, re.compile(rx)) for cat, rx in NAME_RULES]
 _sprite_folder = re.compile(r"(^|/)(Sprite|UI)(/|$)")
 
-# 普通图片的小类，按顺序匹配。斜杠后面是再往下分的一层；有括号的规则用括号里的内容分，如 story/C02a
-TOPIC_RULES = [(topic, re.compile(rx)) for topic, rx in [
-    ("story", r"^((?:C|O|OVA)\d\d[a-z]?)_\d"),
-    ("story", r"^(Ellen|Imop|Koleda|Lucia|Lycaon|SilverAnby|SliverAnby)\d\d_\d"),
-    ("story", r"^((?:S\d)?Chapter\d+)"),
-    ("dialog", r"^Gal[Gg]ame_(?:Stage_)?([A-Za-z]+?)(?=Cam\d|[_\d]|$)"),
-    ("scene/加载图", r"^Loading_"),
-    ("scene/白天", r"_Daytime$"),
-    ("scene/傍晚", r"_Evening$"),
-    ("scene/夜晚", r"_Night$"),
-    ("scene/其他", r"^(?:Stage|Roscaelifer)_"),
-    ("role/全身立绘", r"^IconRole(?:Twins_)?\d+(?!.*GaCha)"),
-    ("role/半身像", r"^IconRoleSelect"),
-    ("role/意象影画", r"^Mindscape_"),
-    ("role/圆形头像", r"^IconRoleCircle"),
-    ("role/横条头像", r"^IconRoleGeneral"),
-    ("role/Q版头像", r"^IconInterKnotRole"),
-    ("role/抽卡头像", r"^IconRole\d+.*GaCha"),
-    ("role/聊天头像", r"^IconMessageRole"),
-    ("role/角色碎片", r"^IconRole(?:Piece|Awaken)"),
-    ("role/横幅", r"^ImgCardRole"),
-    ("role/时装图标", r"^Skin_"),
-    ("role/NPC 半身像", r"^IconNPC\d"),
-    ("role/NPC 头像", r"^IconNPCCircle"),
-    ("role/证件照", r"^IDPhoto"),
-    ("role/其他", r"^(?:IconRole|Role\d)"),
-    ("bangboo/立绘", r"^BangbooGarageRole\d+$"),
-    ("bangboo/头像", r"^Bangboo(?:MicroWebBangbooCircle|Merch)"),
-    ("bangboo/照片", r"^BangbooMicroWebBangboo"),
-    ("bangboo/抽卡图", r"^BangbooGarageRole"),
-    ("bangboo/碎片", r"^IconBangbooPiece"),
-    ("bangboo/换装部件", r"^RidubooPart"),
-    ("bangboo/其他", r"^(?:Icon)?Bangboo(?!MicroWeb)"),
-    ("collect/名片", r"^Callingcard"),
-    ("collect/壁纸", r"^(?:LiveWallpaper|IconWallpaperPiece)"),
-    ("collect/表情", r"^IconEmoji"),
-    ("collect/头像道具", r"^ItemProfile"),
-    ("collect/挂件", r"^IconPendantPiece"),
-    ("collect/徽章", r"^CardDailyUse"),
-    ("collect/收藏品", r"^Collection_"),
-    ("monster/立绘", r"^Monster_"),
-    ("monster/横条头像", r"^IconMonster"),
-    ("weapon/音擎", r"^Weapon_(?!.*GachaEF)"),
-    ("weapon/音擎抽卡图", r"^Weapon_"),
-    ("weapon/驱动盘", r"^Relic\d"),
-    ("tutorial", r"^Tutorial"),
-    ("interknot/帖子配图", r"^InterKnotPost"),
-    ("interknot/头像", r"^IconInterKnot"),
-]]
-TOPIC_ORDER = {topic: i for i, (topic, _) in enumerate(TOPIC_RULES)}  # 界面上按规则的顺序排
+# 每个种类的小类，按顺序匹配，都不匹配的归到“其他”。斜杠后面是再往下分的一层；
+# 有括号的规则用括号里的内容分，如 story/C02a
+TOPIC_RULES = {cat: [(topic, re.compile(rx)) for topic, rx in rules] for cat, rules in {
+    "ui": [
+        ("story", r"^((?:C|O|OVA)\d\d[a-z]?)_\d"),
+        ("story", r"^(Ellen|Imop|Koleda|Lucia|Lycaon|SilverAnby|SliverAnby)\d\d_\d"),
+        ("story", r"^((?:S\d)?Chapter\d+)"),
+        ("dialog", r"^Gal[Gg]ame_(?:Stage_)?([A-Za-z]+?)(?=Cam\d|[_\d]|$)"),
+        ("scene/加载图", r"^Loading_"),
+        ("scene/白天", r"_Daytime$"),
+        ("scene/傍晚", r"_Evening$"),
+        ("scene/夜晚", r"_Night$"),
+        ("scene/其他", r"^(?:Stage|Roscaelifer)_"),
+        ("role/全身立绘", r"^IconRole(?:Twins_)?\d+(?!.*GaCha)"),
+        ("role/半身像", r"^IconRoleSelect"),
+        ("role/意象影画", r"^Mindscape_"),
+        ("role/圆形头像", r"^IconRoleCircle"),
+        ("role/横条头像", r"^IconRoleGeneral"),
+        ("role/Q版头像", r"^IconInterKnotRole"),
+        ("role/抽卡头像", r"^IconRole\d+.*GaCha"),
+        ("role/聊天头像", r"^IconMessageRole"),
+        ("role/角色碎片", r"^IconRole(?:Piece|Awaken)"),
+        ("role/横幅", r"^ImgCardRole"),
+        ("role/时装图标", r"^Skin_"),
+        ("role/NPC 半身像", r"^IconNPC\d"),
+        ("role/NPC 头像", r"^IconNPCCircle"),
+        ("role/证件照", r"^IDPhoto"),
+        ("role/其他", r"^(?:IconRole|Role\d)"),
+        ("bangboo/立绘", r"^BangbooGarageRole\d+$"),
+        ("bangboo/头像", r"^Bangboo(?:MicroWebBangbooCircle|Merch)"),
+        ("bangboo/照片", r"^BangbooMicroWebBangboo"),
+        ("bangboo/抽卡图", r"^BangbooGarageRole"),
+        ("bangboo/碎片", r"^IconBangbooPiece"),
+        ("bangboo/换装部件", r"^RidubooPart"),
+        ("bangboo/其他", r"^(?:Icon)?Bangboo(?!MicroWeb)"),
+        ("collect/名片", r"^Callingcard"),
+        ("collect/壁纸", r"^(?:LiveWallpaper|IconWallpaperPiece)"),
+        ("collect/表情", r"^IconEmoji"),
+        ("collect/头像道具", r"^ItemProfile"),
+        ("collect/挂件", r"^IconPendantPiece"),
+        ("collect/徽章", r"^CardDailyUse"),
+        ("collect/收藏品", r"^Collection_"),
+        ("monster/立绘", r"^Monster_"),
+        ("monster/横条头像", r"^IconMonster"),
+        ("weapon/音擎", r"^Weapon_(?!.*GachaEF)"),
+        ("weapon/音擎抽卡图", r"^Weapon_"),
+        ("weapon/驱动盘", r"^Relic\d"),
+        ("tutorial", r"^Tutorial"),
+        ("interknot/帖子配图", r"^InterKnotPost"),
+        ("interknot/头像", r"^IconInterKnot"),
+    ],
+    "seq": [
+        ("空洞电视", r"^(?:EventIcon|EvenIcon|EventState|EventEState|EventVideo|BigTV|TV_|HollowItem|Railroad)"),
+        ("藏品和遗物", r"^(?:Zenkov_Collection|AbyssS2_Relic)"),
+        ("小游戏", r"_size_[0-9]+_[0-9]+_[0-9]+f$|^Bomberman"),
+        ("首领", r"^(?:Ex)?(?:Small|Big)Boss"),
+        ("抽卡", r"^Gacha_"),
+        ("表情", r"^Mach[0-9]|_(?:Pose|Facial)_|emoji"),
+        ("VR", r"^VR_"),
+        ("屏幕画面", r"Screen|^InLevel_|Seq|^MainStreet_"),
+    ],
+    "model": [
+        ("场景远景", r"_HLOD_"),
+        ("NPC/女性", r"^NPC_Female"),
+        ("NPC/男性", r"^NPC_Male"),
+        ("NPC/小孩", r"^NPC_Child"),
+        ("NPC/邦布", r"^NPC_Bangboo"),
+        ("NPC/其他", r"^NPC"),
+        ("敌人", r"^Monster_"),
+        ("邦布", r"^Bangboo_"),
+        ("音擎和武器", r"^Weapon_"),
+        ("道具", r"^(?:Device|QuestItem|CollectionCabinet|Item|ltem|Quest\w*?|Quset\w*?)_"),
+        ("场景", r"^(Activity)[A-Z0-9]"),
+        ("场景", r"^([A-Za-z]+)_(?:Prop|Building|Object|Ground|Wall|Decal|Vehicle|Plant|Mountain|Stair|Bridge|Construction"
+                 r"|Ceiling|PCG|Door|Pillar|Roofing|Stone)"),
+        ("角色", r"^([A-Z][A-Za-z]+?)_(?:\w+_)?(?:Body|Face|Hair|Eye|Cloth|Cloak|Leg|Ear|Tail|Head|Part|Weapon|Map[0-9])"),
+    ],
+    "fx": [
+        ("动画数据", r"_(?:VAT|RBD)_|_(?:Position|Rotation|Pos|Rot)$"),
+        ("遮罩", r"^[A-Za-z]+_Mask"),
+        ("噪声", r"^[A-Za-z]+_(?:Noise|Distortion)"),
+        ("烟雾和火焰", r"^[A-Za-z]+_(?:Smoke|Fire|Blaze)"),
+        ("拖尾", r"^[A-Za-z]+_(?:Melee)?Trail"),
+        ("光效", r"^[A-Za-z]+_(?:Flare|Lightning|Particle|Hit)"),
+        ("裂纹", r"^[A-Za-z]+_(?:Crack|Destruction)"),
+        ("打击画面", r"^[A-Za-z]+_(?:ImpactFrames|ImapctFrames)"),
+        ("战斗文字", r"^Eff_(?:SpecialDamageText|Shatter|Burn|Disorder|Shock|Totalize|Assault|Abloom|Corrupted|Impaired|Exiled|Jolt)_"),
+        ("色彩", r"^[A-Za-z]+_(?:Color|Mat[Cc]ap)"),
+        ("图案", r"^[A-Za-z]+_Objects"),
+    ],
+    "map": [
+        ("关卡", r"^Map3D_Stage_([A-Za-z]+)"),
+        ("街区", r"^Map3D_([A-Za-z]+)"),
+    ],
+    "atlas": [
+        ("界面图集", r"^sactx"),
+        ("角色动画", r"^UISpine"),
+    ],
+    "light": [
+        ("天光", r"skyoc"),
+        ("光照贴图", r"^Lightmap"),
+        ("高度图", r"^HeightMap"),
+        ("反射", r"SpecularLut|^ReflectionProbe"),
+        ("云和天气", r"CloudMap|^Weather"),
+    ],
+    "other": [
+        ("动画数据", r"^Clip_|^scare_"),
+        ("水面", r"^Water"),
+        ("色带", r"Ramp|LUT|Lut|Lookup|^Color"),
+        ("噪声", r"[Nn]oise|^LDR_"),
+        ("圆和对勾", r"^Circle[0-9]|^HookMask"),
+        ("云", r"Cloud"),
+        ("无名", r"^Texture2D|^[0-9_]"),
+    ],
+}.items()}
+# 界面上按规则的顺序排，常看的提前，看不出内容的放后面
+_last = ("场景远景", "动画数据")
+_topics = [t for rules in TOPIC_RULES.values() for t, _ in rules if t not in _last]
+TOPIC_ORDER = {topic: i for i, topic in enumerate(dict.fromkeys(["角色", *_topics, *_last]))}
 SHARED_TOPICS = {"role", "collect"}  # 这些名字很独特，不同来源文件里同名的也是同一张图
 _size_word = re.compile(r"_?([Bb]ig|[Ss]mall)(?=\d*(_\d+)?$)")
 
@@ -105,16 +175,16 @@ def classify(folder: str, name: str, sprites: set[str]) -> str:
     return next((cat for cat, rx in _compiled if rx.search(s)), "other")
 
 
-def topic_of(name: str) -> str:
+def topic_of(name: str, cat: str = "ui") -> str:
     s = stem(name)
-    for topic, rx in TOPIC_RULES:
+    for topic, rx in TOPIC_RULES.get(cat, ()):
         m = rx.search(s)
         if m:
             if not m.groups():
                 return topic
             # 同一段剧情的编号有时补零、有时不补
             return f"{topic}/{re.sub(r'(?<=Chapter)0+(?=[0-9])', '', m[1]).replace('Sliver', 'Silver')}"
-    return "misc"
+    return "misc" if cat == "ui" else "其他"
 
 
 def find_groups(rows) -> dict[int, list[int]]:
@@ -142,6 +212,15 @@ def find_groups(rows) -> dict[int, list[int]]:
     return {k: v for k, v in out.items() if len(v) > 1}
 
 
+def find_copies(rows) -> dict[int, list[int]]:
+    """其他种类只合并完全一样的图：同一张贴图常在几个来源文件里各存一份。地图同名的常有细微差别，不合并。"""
+    same: dict = defaultdict(list)
+    for r in rows:
+        if r["category"] not in ("ui", "map"):
+            same[r["category"], r["name"], r["width"], r["height"], r["size"]].append(r["id"])
+    return {ids[0]: ids for ids in same.values() if len(ids) > 1}
+
+
 def _area(r) -> int:
     return (r["width"] or 0) * (r["height"] or 0)
 
@@ -151,22 +230,23 @@ def _similar_shape(a, b) -> bool:
 
 
 def regroup(db) -> None:
-    """重算所有普通图片的小类和分组。解包后、规则变化后调用。"""
+    """重算所有图片的小类和普通图片的分组。解包后、规则变化后调用。"""
     rows = db.query(
-        "SELECT id, name, folder, source_id, width, height, topic, group_id FROM assets"
-        " WHERE kind='image' AND category='ui' AND removed=0"
+        "SELECT id, name, folder, source_id, width, height, size, category, topic, group_id FROM assets"
+        " WHERE kind='image' AND removed=0"
     )
     names = {r["id"]: r["name"] for r in rows}
-    cover = {i: k for k, ids in find_groups(rows).items() for i in ids}
+    groups = {**find_groups(r for r in rows if r["category"] == "ui"), **find_copies(rows)}
+    cover = {i: k for k, ids in groups.items() for i in ids}
     changes = []
     for r in rows:
         group = cover.get(r["id"])
-        topic = topic_of(names[group or r["id"]])
+        topic = topic_of(names[group or r["id"]], r["category"])
         if (topic, group) != (r["topic"], r["group_id"]):
             changes.append((topic, group, r["id"]))
     with db.write() as c:
         c.execute(
-            "UPDATE assets SET topic=NULL, group_id=NULL WHERE kind='image' AND (removed=1 OR category<>'ui')"
+            "UPDATE assets SET topic=NULL, group_id=NULL WHERE kind='image' AND removed=1"
             " AND (topic IS NOT NULL OR group_id IS NOT NULL)"
         )
         c.executemany("UPDATE assets SET topic=?, group_id=? WHERE id=?", changes)
