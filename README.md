@@ -49,9 +49,14 @@
 
 - 游戏资源在 `ZenlessZoneZero_Data/StreamingAssets`（安装包自带）和 `Persistent`（更新下载的，优先）。`Persistent/res_version_persist`、`audio_version_persist` 是当前版本的完整文件清单，带每个文件的哈希，用来判断文件有没有变。
 - 图片：对每个 `.blk` 调用 [AnimeStudio](https://github.com/Escartem/AnimeStudio) 命令行（`--game ZZZ --types Texture2D Sprite --group_assets ByContainer`），导出的 PNG 按资源路径存进素材库。
-- 音频：自己解析 Wwise 的 `.pck`（AKPK）和其中内嵌的 `.bnk`，记录每个 `.wem` 的位置。播放或导出时截出这段数据，用 [vgmstream](https://github.com/vgmstream/vgmstream) 转成 wav 并缓存。音频暂时只有 Wwise ID，没有可读的名字，可以用备注名自己命名。
+- 音频：自己解析 Wwise 的 `.pck`（AKPK）和其中内嵌的 `.bnk`，记录每个 `.wem` 的位置。播放或导出时截出这段数据，用 [vgmstream](https://github.com/vgmstream/vgmstream) 转成 wav 并缓存。剧情语音的编号是原文件路径的哈希值，用语音名单就能查回原名；其他音频只有编号，可以用备注名自己命名。
 - 视频：读取 USM 文件头里的 IVF 信息得到分辨率、帧数和帧率，不读取加密的画面数据。
 - 素材用稳定标识关联标签和收藏：图片是“资源路径/文件名”，音频是“语言 + Wwise ID”，视频是游戏内路径。游戏更新替换了文件，标签也不会丢；游戏里删掉的素材会标记为“已移除”，勾选“显示已移除”能看到。
+
+## 数据来源
+
+- 剧情语音的原名、说话人和台词：[simon3000/zenless-voice](https://huggingface.co/datasets/simon3000/zenless-voice)。只下载文字部分，存在本地 `data/`，不放进仓库。
+- 角色、音擎和驱动盘的名字：[EnkaNetwork/API-docs](https://github.com/EnkaNetwork/API-docs/tree/master/store/zzz)，整理在 `roles.py` 和 `items.py` 里。
 
 ## 开发
 
@@ -78,6 +83,11 @@ server/zzzlib/
   usm.py       读取 .usm 视频的基本信息
   media.py     缩略图、音频解码、导出
   tools.py     下载和检测外部工具
+  category.py  图片分类
+  videos.py    视频分类
+  voices.py    音频分类、语音名单
+  roles.py     角色名单
+  items.py     音擎和驱动盘的名字
   jobs.py      后台任务
 web/src/       Vue 3 + Naive UI 前端
 tests/         测试
