@@ -493,9 +493,10 @@ def batch_assets(data: dict = Body(...)):
 @app.get("/api/assets/{asset_id}/thumb")
 def asset_thumb(asset_id: int):
     a = _get_asset(asset_id)
-    if a["kind"] != "image":
-        raise HTTPException(400, "不是图片")
-    return FileResponse(media.thumbnail(S(), a), headers={"Cache-Control": "max-age=31536000, immutable"})
+    if a["kind"] == "audio":
+        raise HTTPException(400, "音频没有缩略图")
+    path = media.video_thumbnail(S(), DB(), a) if a["kind"] == "video" else media.thumbnail(S(), a)
+    return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
 
 
 def _get_frames_asset(asset_id: int):

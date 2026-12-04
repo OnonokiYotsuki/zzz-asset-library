@@ -3,6 +3,7 @@ import json
 import os
 import struct
 import shutil
+import subprocess
 import sys
 import time
 import zipfile
@@ -166,7 +167,7 @@ def test_full_flow(env):
         assert job.stats["pck_scan"]["pending"] == 0
 
 
-def test_api(env):
+def test_api(env, monkeypatch):
     tmp, settings = env
     game = make_game(tmp, {"1.blk": "Assets/UI/x.png|40|40\nAssets/UI/Sub/y.png|20|20"})
     settings.save({
@@ -224,6 +225,25 @@ def test_api(env):
     assert c.get(f"/api/assets/{vid_id}/file", params={"raw": True}).content[:4] == b"CRID"
     res = c.post("/api/export/folder", json={"ids": [vid_id]}).json()
     assert res["ok"] == 1 and (tmp / "out" / "HD/Gacha/Gacha_Test.mp4").is_file()
+    # 封面：临时转换后截一帧，转换出的视频不留下
+    for f in (tmp / "lib/cache/video").glob("*.mp4"):
+        f.unlink()
+
+    from PIL import Image
+
+    def fake_ffmpeg(args, **kw):
+        if args[0] != "ffmpeg":
+            return real_run(args, **kw)
+        Image.new("RGB", (480, 270), "red").save(args[-1])
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    real_run = subprocess.run
+    with monkeypatch.context() as m:
+        m.setattr("zzzlib.media.find_ffmpeg", lambda s: "ffmpeg")
+        m.setattr(subprocess, "run", fake_ffmpeg)
+        r = c.get(f"/api/assets/{vid_id}/thumb")
+    assert r.status_code == 200 and r.content[8:12] == b"WEBP"
+    assert not list((tmp / "lib/cache").rglob("*.mp4"))
     # 缺密钥时说明原因，而不是显示工具的原始输出
     from zzzlib import media
     from zzzlib.db import get_db
@@ -303,7 +323,6 @@ def test_install_buttons_have_backend(env):
 
 def test_hoyo_usm_keys(env, monkeypatch):
     """pip 装的 hoyo-usm 不带密钥库：安装时要一起下载，并在调用时传给它。"""
-    import subprocess
 
     from zzzlib import tools
     from zzzlib.jobs import Job

@@ -1,7 +1,7 @@
 <template>
   <figure class="tile" :class="{ on: picked.has(a.id), removed: a.removed }" :data-id="a.id">
     <button class="main" :aria-label="titleOf(a)" @click="go">
-      <span v-if="a.kind === 'video'" class="film"><ico i="play" :s="26" /><b>{{ formatDuration(a.duration) }}</b></span>
+      <template v-if="a.kind === 'video'"><video-thumb :asset="a" /><span class="time"><ico i="play" :s="11" />{{ formatDuration(a.duration) }}</span></template>
       <model-thumb v-else-if="a.model" :asset="a" />
       <img v-else v-tone :src="cardUrl(a)" loading="lazy" draggable="false" alt="" :style="size" />
     </button>
@@ -18,6 +18,7 @@ import { cardUrl, formatDuration, titleOf } from '../api'
 import { pick, picked, toggleFav } from '../store'
 import { Ico, vTone } from '../ui'
 import ModelThumb from './ModelThumb.vue'
+import VideoThumb from './VideoThumb.vue'
 
 const props = defineProps({ a: Object, list: Array })
 const emit = defineEmits(['open'])
@@ -40,8 +41,8 @@ function go(e) {
 .main[data-tone=light] { background: #dcdcdc; }
 .main[data-tone=full] { background: #1a1a1a; }
 .removed { opacity: .45; }
-.film { display: grid; place-content: center; justify-items: center; gap: 6px; width: 100%; height: 100%; color: var(--lime); background: var(--hole) 0 6px / 26px 12px repeat-x, var(--hole) 0 calc(100% - 5px) / 26px 12px repeat-x, #0b0b0b; }
-.film b { font: 17px/1 var(--num); color: #fff; }
+.time { position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 12px; background: #111; color: #fff; font: 13px/1.2 var(--num); }
+.time .ico { color: var(--lime); }
 .mark { position: absolute; top: 8px; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 16px; background: #111; color: #fff; opacity: 0; }
 .pick { left: 8px; }
 .fav { right: 8px; }

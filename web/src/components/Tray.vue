@@ -3,8 +3,8 @@
     <b>{{ num(picked.size) }}</b>
     <div class="pics">
       <template v-for="a in last" :key="a.id">
-        <img v-if="a.kind === 'image'" :src="`/api/assets/${a.id}/thumb${a.size ? `?v=${a.size}` : ''}`" alt="" />
-        <span v-else><ico :i="a.kind" /></span>
+        <img v-if="a.kind === 'image'" :src="thumbUrl(a)" alt="" />
+        <span v-else><video-thumb v-if="a.kind === 'video'" :asset="a" /><ico v-else i="audio" /></span>
       </template>
     </div>
     <button class="btn" @click="clearPicked">清空</button>
@@ -26,9 +26,10 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { NButton, NDropdown, NModal, NSelect, NSpace } from 'naive-ui'
-import { api, downloadZip, num, SEQ_FORMATS, seqFormat } from '../api'
+import { api, downloadZip, num, SEQ_FORMATS, seqFormat, thumbUrl } from '../api'
 import { clearPicked, loadTags, merge, msg, picked, tags, touched, view } from '../store'
 import { Ico } from '../ui'
+import VideoThumb from './VideoThumb.vue'
 
 const busy = ref(false)
 const tagging = ref(false)
@@ -92,6 +93,6 @@ async function toZip() {
 .pics > * { flex: none; width: 44px; height: 44px; margin-left: -14px; border: 2px solid #000; border-radius: 12px; background: #555; }
 .pics > :first-child { margin-left: 0; }
 .pics img { object-fit: cover; }
-.pics span { display: grid; place-items: center; color: var(--lime); }
+.pics > span { display: grid; place-items: center; overflow: hidden; color: var(--lime); }
 @media (max-width: 620px) { .pics > :nth-child(n + 4) { display: none; } }
 </style>

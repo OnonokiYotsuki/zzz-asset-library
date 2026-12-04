@@ -66,7 +66,7 @@
 
     <div class="strip">
       <button v-for="x in near" :key="x.id" :aria-current="x === card || null" :aria-label="titleOf(x)" @click="goTo(view.list.indexOf(x))">
-        <img v-if="x.kind === 'image'" v-tone :src="x.model?.thumb ? `/api/models/${encodeURIComponent(x.model.name)}/thumb?v=${x.model.thumb}` : thumbUrl(x)" alt="" /><ico v-else :i="x.kind" />
+        <img v-if="x.kind === 'image'" v-tone :src="x.model?.thumb ? `/api/models/${encodeURIComponent(x.model.name)}/thumb?v=${x.model.thumb}` : thumbUrl(x)" alt="" /><video-thumb v-else-if="x.kind === 'video'" :asset="x" /><ico v-else i="audio" />
       </button>
     </div>
   </div>
@@ -79,6 +79,7 @@ import { api, fileUrl, formatDuration, formatSize, IMAGE_CATEGORIES, seqFormat, 
 import { decoding, loadTags, merge, msg, pick, picked, playing, tags, togglePlay, view } from '../store'
 import { Ico, vTone } from '../ui'
 import FramePlayer from './FramePlayer.vue'
+import VideoThumb from './VideoThumb.vue'
 
 const card = computed(() => view.value.list[view.value.i]) // 列表里的那一项
 const id = ref(null) // 正在看的素材，可能是同一张图的其他版本

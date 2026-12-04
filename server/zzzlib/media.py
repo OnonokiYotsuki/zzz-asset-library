@@ -197,50 +197,87 @@ def video_file(settings: Settings, db: Database, asset) -> Path:
     return _source_path(settings, db, asset)
 
 
-def video_playable(settings: Settings, db: Database, asset) -> Path:
-    """调用用户安装的 hoyo-usm 把 .usm 转成 mp4（视频流原样复制，不重新编码），缓存起来。"""
-    out_dir = settings.library_path / "cache" / "video"
-    out = out_dir / f"{asset['id']}_{asset['size']}.mp4"
-    if out.is_file() and out.stat().st_size > 0:
-        return out
+def _convert_video(settings: Settings, db: Database, asset, out_dir: str, *options: str) -> Path:
+    """调用用户安装的 hoyo-usm 把 .usm 转成 mp4（视频流原样复制，不重新编码），放进 out_dir。"""
     cmd = settings.hoyo_usm_command()
     if not cmd:
         raise MediaError("没有配置 hoyo-usm，不能播放视频。可以在设置里安装，或者下载原始 .usm")
     if tools.hoyo_keys_missing(cmd):
         raise MediaError("hoyo-usm 缺少密钥库，请到设置里重新点“安装 hoyo-usm”")
+    src = _source_path(settings, db, asset)
+    data_dir = gamefs.find_data_dir(settings.game_dir)
+    env = dict(os.environ)
+    if settings.ffmpeg_path.is_file():
+        env["HOYO_USM_FFMPEG"] = str(settings.ffmpeg_path)
+        env["PATH"] = str(settings.ffmpeg_path.parent) + os.pathsep + env.get("PATH", "")
+    env["PYTHONIOENCODING"] = "utf-8"
+    args = [*cmd, "export", "--game", "zzz", "--game-root", f"zzz={data_dir.parent}", str(src),
+            *options, "--container", "mp4", "--yes", "-o", out_dir, *tools.hoyo_keys_args(cmd)]
+    try:
+        r = subprocess.run(args, capture_output=True, timeout=900, env=env,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired as e:
+        raise MediaError("视频转换超时") from e
+    made = sorted(Path(out_dir).rglob("*.mp4"), key=lambda p: p.stat().st_size, reverse=True)
+    if made:
+        return made[0]
+    text = (r.stdout + r.stderr).decode("utf-8", "replace").strip().splitlines()
+    tail = [ln for ln in text if ln.strip()][-3:]
+    msg = " / ".join(tail) or f"退出码 {r.returncode}"
+    for log in Path(out_dir).rglob("_export_log*.json"):  # 具体原因写在日志里
+        msg = json.loads(log.read_text("utf-8"))["results"][0]["msg"] or msg
+    if "key" in msg.lower() or "密钥" in msg or "验收未通过" in msg:
+        raise MediaError("这个视频暂时解不开：hoyo-usm 的密钥库里没有它的密钥，或密钥不对。等密钥库更新后，到设置里重新点“安装 hoyo-usm”")
+    raise MediaError("视频转换失败：" + msg[-400:])
+
+
+def _playable_path(settings: Settings, asset) -> Path:
+    return settings.library_path / "cache" / "video" / f"{asset['id']}_{asset['size']}.mp4"
+
+
+def video_playable(settings: Settings, db: Database, asset) -> Path:
+    """能在网页里播放的 mp4，转换一次就缓存起来。"""
+    out = _playable_path(settings, asset)
     with _decode_guard:
         lock = _decode_locks.setdefault(f"video{asset['id']}", threading.Lock())
     with lock:
         if out.is_file() and out.stat().st_size > 0:
             return out
-        src = _source_path(settings, db, asset)
-        data_dir = gamefs.find_data_dir(settings.game_dir)
-        env = dict(os.environ)
-        if settings.ffmpeg_path.is_file():
-            env["HOYO_USM_FFMPEG"] = str(settings.ffmpeg_path)
-            env["PATH"] = str(settings.ffmpeg_path.parent) + os.pathsep + env.get("PATH", "")
-        env["PYTHONIOENCODING"] = "utf-8"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=out_dir) as td:
-            args = [*cmd, "export", "--game", "zzz", "--game-root", f"zzz={data_dir.parent}", str(src),
-                    "--audio", "all", "--audio-format", "aac", "--container", "mp4", "--yes", "-o", td,
-                    *tools.hoyo_keys_args(cmd)]
-            try:
-                r = subprocess.run(args, capture_output=True, timeout=900, env=env,
-                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            except subprocess.TimeoutExpired as e:
-                raise MediaError("视频转换超时") from e
-            made = sorted(Path(td).rglob("*.mp4"), key=lambda p: p.stat().st_size, reverse=True)
-            if not made:
-                text = (r.stdout + r.stderr).decode("utf-8", "replace").strip().splitlines()
-                tail = [ln for ln in text if ln.strip()][-3:]
-                msg = " / ".join(tail) or f"退出码 {r.returncode}"
-                for log in Path(td).rglob("_export_log*.json"):  # 具体原因写在日志里
-                    msg = json.loads(log.read_text("utf-8"))["results"][0]["msg"] or msg
-                if "key" in msg.lower() or "密钥" in msg or "验收未通过" in msg:
-                    raise MediaError("这个视频暂时解不开：hoyo-usm 的密钥库里没有它的密钥，或密钥不对。等密钥库更新后，到设置里重新点“安装 hoyo-usm”")
-                raise MediaError("视频转换失败：" + msg[-400:])
-            shutil.move(str(made[0]), str(out))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=out.parent) as td:
+            shutil.move(str(_convert_video(settings, db, asset, td, "--audio", "all", "--audio-format", "aac")), str(out))
+    return out
+
+
+def video_thumbnail(settings: Settings, db: Database, asset) -> Path:
+    """视频封面：从三分之一处截一帧。没播放过的先临时转换，截完就删，不占硬盘。"""
+    out = settings.library_path / "cache" / "thumbs" / f"{asset['id']}_{asset['size']}.webp"
+    if out.is_file():
+        return out
+    ffmpeg = find_ffmpeg(settings)
+    if not ffmpeg:
+        raise MediaError("截取视频封面需要 ffmpeg，请到设置里下载")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as td:
+        video = _playable_path(settings, asset)
+        if not video.is_file():
+            video = _convert_video(settings, db, asset, td, "--audio", "none", "--no-verify")
+        shot = Path(td) / "shot.png"
+        for start in ((asset["duration"] or 0) / 3, 0):  # 时长不准、截不到时用开头
+            # thumbnail 会在接下来的几十帧里挑一张有代表性的，避开转场
+            r = subprocess.run(
+                [ffmpeg, "-v", "error", "-ss", f"{start:.2f}", "-i", str(video), "-vf", "thumbnail=48,scale=480:-2", "-frames:v", "1", str(shot)],
+                capture_output=True, timeout=120, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if shot.is_file():
+                break
+        else:
+            raise MediaError("截取视频封面失败：" + r.stderr.decode("utf-8", "replace").strip()[-300:])
+        from PIL import Image
+
+        made = Path(td) / "shot.webp"
+        with Image.open(shot) as im:
+            im.convert("RGB").save(made, "WEBP", quality=80)
+        os.replace(made, out)
     return out
 
 

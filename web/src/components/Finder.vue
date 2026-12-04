@@ -13,7 +13,7 @@
         <template v-for="g in shown" :key="g.name">
           <h3>{{ g.name }}</h3>
           <button v-for="h in g.rows" :key="h.key" class="hit" :aria-selected="flat[sel] === h" @mousemove="sel = flat.indexOf(h)" @click="h.run">
-            <i><img v-if="h.img" :src="h.img" alt="" /><ico v-else :i="h.ico" /></i><span class="ellipsis">{{ h.text }}</span><small>{{ h.note }}</small>
+            <i><img v-if="h.img" :src="h.img" alt="" /><video-thumb v-else-if="h.video" :asset="h.video" /><ico v-else :i="h.ico" /></i><span class="ellipsis">{{ h.text }}</span><small>{{ h.note }}</small>
           </button>
         </template>
         <p v-if="!flat.length" class="none">{{ busy ? '正在找…' : '没有找到' }}</p>
@@ -28,6 +28,7 @@ import { useRouter } from 'vue-router'
 import { api, formatDuration, num, thumbUrl, titleOf } from '../api'
 import { openView, roles, togglePlay } from '../store'
 import { Ico } from '../ui'
+import VideoThumb from './VideoThumb.vue'
 
 const props = defineProps({ show: Boolean })
 const emit = defineEmits(['update:show'])
@@ -80,7 +81,7 @@ watch(q, () => {
       const [kind, name] = KINDS[i]
       const rows = d.items.map((a) => ({
         key: a.id, text: titleOf(a), note: kind === 'audio' ? a.speaker : kind === 'video' ? formatDuration(a.duration) : `${a.width}×${a.height}`,
-        img: kind === 'image' && thumbUrl(a), ico: kind,
+        img: kind === 'image' && thumbUrl(a), video: kind === 'video' && a, ico: kind,
         run: () => { if (kind === 'audio') togglePlay(a); else { close(); openView(a, d.items) } },
       }))
       if (d.total > rows.length) rows.push({ key: kind, text: `看全部 ${num(d.total)} 个`, ico: 'right', run: () => goto({ path: `/${kind}/all`, query: { q: text } }) })
