@@ -1,7 +1,7 @@
 <template>
   <div class="wall">
     <div class="side">
-      <cut :pts="(w, h) => [[-60, -60], [w - 4, -60], [w - 4 - h * 0.176, h + 60], [-60, h + 60]]" />
+      <cut :pts="(w, h) => [[-60, -60], [w - 4 - h * 0.176, -60], [w - 4, h + 60], [-60, h + 60]]" />
       <div>
         <h1>角色</h1>
         <div class="count">{{ shown.length }}</div>
@@ -13,9 +13,10 @@
     </div>
     <div ref="box" class="people">
       <router-link v-for="r in shown" :key="r.id" class="man" :to="`/cast/${r.id}`">
-        <img v-if="busts[r.id]" class="bust" :src="thumbUrl(busts[r.id])" alt="" />
-        <img v-else-if="portraits[r.id]" :src="thumbUrl(portraits[r.id])" alt="" />
-        <img v-else-if="r.icon" class="bust" :src="thumbUrl(r.icon)" alt="" />
+        <div>
+          <img v-if="busts[r.id]" class="bust" :src="thumbUrl(busts[r.id])" alt="" />
+          <img v-else-if="portraits[r.id] || r.icon" :src="thumbUrl(portraits[r.id] || r.icon)" alt="" />
+        </div>
         <span><i class="ellipsis">{{ r.name }}</i></span>
       </router-link>
       <div v-if="!roles.length && castReady" class="none">
@@ -58,15 +59,16 @@ h2 { margin: 18px 0 8px; font-size: 15px; }
 .opts button { height: 32px; padding: 0 13px; border-radius: 16px; background: rgb(0 0 0 / .1); font-weight: 800; }
 .opts button:hover { background: rgb(0 0 0 / .2); }
 .opts button[aria-pressed=true] { background: #111; color: var(--lime); }
-.people { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 14px 12px; align-content: start; overflow: hidden auto; padding: 26px 44px 110px 96px; }
-.man { position: relative; height: 218px; overflow: hidden; border-radius: 16px; transform: skewX(-10deg); background: #efefef; color: #111; }
-.man img { position: absolute; left: 50%; top: 4px; width: 212px; max-width: none; height: 400px; object-fit: contain; object-position: top; transform: translateX(-50%) skewX(10deg); transition: transform .16s; }
-.man .bust { top: 0; width: 206px; height: 190px; object-fit: cover; }
-.man span { position: absolute; inset: auto 0 0; padding: 9px 14px 8px; background: #111; color: #fff; font-size: 15px; font-weight: 900; }
-.man i { display: block; font-style: normal; transform: skewX(10deg); }
-.man:hover, .man:focus-visible { background: var(--lime); }
-.man:hover span { background: #fff; color: #111; }
-.man:hover img { transform: translateX(-50%) skewX(10deg) scale(1.05); }
+.people { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); grid-auto-rows: max-content; gap: 14px 12px; align-content: start; overflow: hidden auto; padding: 26px 52px 110px 130px; }
+/* 半身像原图就是斜的平行四边形，框用同样的斜度和比例，正好填满 */
+.man { overflow: hidden; border-radius: 16px; transform: skewX(16.1deg); background: #111; color: #fff; text-decoration: none; }
+.man div { position: relative; overflow: hidden; aspect-ratio: 100 / 134; background: #4a4a4a; }
+.man img { position: absolute; left: 50%; top: 4px; width: 160%; max-width: none; height: 220%; object-fit: contain; object-position: top; transform: translateX(-50%) skewX(-16.1deg); transition: scale .16s; }
+.man .bust { left: auto; right: -20.5%; top: -1.5%; width: auto; height: 103%; transform: skewX(-16.1deg); }
+.man span { display: block; padding: 9px 14px 8px; font-size: 15px; font-weight: 900; }
+.man i { display: block; font-style: normal; transform: skewX(-16.1deg); }
+.man:hover, .man:focus-visible { background: var(--lime); color: #111; }
+.man:hover img { scale: 1.05; }
 .none { grid-column: 1 / -1; color: #fff; }
 .none a { color: var(--lime); }
 @media (max-width: 1000px) {
@@ -74,6 +76,6 @@ h2 { margin: 18px 0 8px; font-size: 15px; }
   .side { padding: 14px 16px 12px 120px; background: var(--lime); }
   .side > .cut, .count, h1, h2 { display: none; }
   .side > div { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-  .people { padding: 20px 26px 110px; }
+  .people { padding: 20px 42px 110px; }
 }
 </style>
