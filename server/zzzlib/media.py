@@ -26,7 +26,7 @@ class MediaError(RuntimeError):
     pass
 
 
-CACHES = {"thumbs": "缩略图", "video": "视频", "audio": "音频", "zips": "导出的压缩包"}
+CACHES = {"thumbs": "缩略图", "video": "视频", "audio": "音频", "models": "3D 模型", "zips": "导出的压缩包"}
 
 
 def cache_usage(settings: Settings) -> list[dict]:

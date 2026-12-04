@@ -36,6 +36,7 @@
           <n-checkbox value="image" label="图片（贴图、立绘、图标等）" />
           <n-checkbox value="audio" label="音频（语音、音乐、音效）" />
           <n-checkbox value="video" label="视频（只建索引，可导出原始 .usm）" />
+          <n-checkbox value="model" label="3D 模型（角色）" title="提前解出全部角色模型，看 3D 时不用等" />
         </n-checkbox-group>
       </n-space>
       <div v-if="kinds.includes('image')" class="cats">
@@ -62,6 +63,7 @@
       <p class="dim small">
         第一次解包图片要处理约 1 万个文件，可能需要较长时间（取决于电脑性能和设置里的并发数）。
         音频只建索引，几分钟内完成，播放时才解码。
+        3D 模型可以不勾，看的时候会现场解；游戏更新后要勾选解包一次，重新查找模型在哪些文件里，大约半小时。
       </p>
     </n-card>
 
@@ -76,8 +78,8 @@
         <span v-if="eta">，预计还要 {{ eta }}</span>
         <span v-if="job.current"> · {{ job.current }}</span>
       </div>
-      <div class="stats" v-if="job.stats.image || job.stats.audio || job.stats.video">
-        <div v-for="(s, k) in { 图片: job.stats.image, 音频: job.stats.audio, 视频: job.stats.video }" :key="k" v-show="s">
+      <div class="stats" v-if="job.stats.image || job.stats.audio || job.stats.video || job.stats.model">
+        <div v-for="(s, k) in { 图片: job.stats.image, 音频: job.stats.audio, 视频: job.stats.video, '3D 模型': job.stats.model }" :key="k" v-show="s">
           <b>{{ k }}</b>：新增 {{ s?.added }}，更新 {{ s?.updated }}，移除 {{ s?.removed }}，失败 {{ s?.errors }}
         </div>
       </div>
@@ -113,7 +115,7 @@
         <tbody>
           <tr v-for="r in summary.runs" :key="r.id">
             <td>{{ r.started_at }}</td><td>{{ r.version }}</td>
-            <td>{{ r.kinds.replace('image', '图片').replace('audio', '音频').replace('video', '视频') }}</td>
+            <td>{{ r.kinds.replace('image', '图片').replace('audio', '音频').replace('video', '视频').replace('model', '3D 模型') }}</td>
             <td>{{ r.added }}</td><td>{{ r.updated }}</td><td>{{ r.removed }}</td><td>{{ r.errors }}</td>
             <td>{{ runStatus[r.status] || r.status }}</td>
           </tr>

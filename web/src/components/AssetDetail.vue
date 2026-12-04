@@ -51,6 +51,7 @@
         <n-button size="small" :type="a.favorite ? 'primary' : 'default'" @click="toggleFav">
           {{ a.favorite ? '★ 已收藏' : '☆ 收藏' }}
         </n-button>
+        <n-button v-if="a.has_model" size="small" type="primary" ghost @click="model = true">看 3D</n-button>
         <n-button v-if="a.category === 'seq' && anim" size="small" :loading="making === 'mp4'" :disabled="!!making" @click="downloadVideo('mp4')">下载视频</n-button>
         <n-button
           v-if="a.category === 'seq' && anim" size="small" :loading="making === 'webp'" :disabled="!!making"
@@ -80,7 +81,7 @@
       </div>
 
       <n-descriptions :column="1" label-placement="left" size="small" bordered class="desc">
-        <n-descriptions-item v-if="a.speaker" label="说话人">{{ a.speaker }}</n-descriptions-item>
+        <n-descriptions-item v-if="a.speaker" :label="a.kind === 'audio' ? '说话人' : '角色'">{{ a.speaker }}</n-descriptions-item>
         <n-descriptions-item v-if="a.text" label="台词">{{ a.text }}</n-descriptions-item>
         <n-descriptions-item label="名称"><span class="mono brk">{{ a.title || a.name }}</span></n-descriptions-item>
         <n-descriptions-item v-if="a.title && a.kind !== 'audio'" label="文件名"><span class="mono brk">{{ a.name }}</span></n-descriptions-item>
@@ -98,12 +99,13 @@
         <n-descriptions-item label="导出文件名"><span class="mono brk">{{ a.export_name }}</span></n-descriptions-item>
         <n-descriptions-item v-if="a.removed" label="状态"><n-tag type="warning" size="small">游戏中已移除</n-tag></n-descriptions-item>
       </n-descriptions>
+      <model-viewer v-if="model" v-model:show="model" :asset-id="a.id" />
     </n-drawer-content>
   </n-drawer>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   NButton, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NSelect, NTag, useMessage,
 } from 'naive-ui'
@@ -117,6 +119,15 @@ const a = ref(null)
 const note = ref('')
 const zoom = ref(false)
 const sheet = ref(false) // 序列帧：看整张图，不播放
+const model = ref(false) // 正在看 3D
+const ModelViewer = defineAsyncComponent({ // 3D 库比较大，用到才加载
+  loader: () => import('./ModelViewer.vue'),
+  onError: (_e, _retry, fail) => {
+    model.value = false
+    msg.error('没有加载成功，请刷新页面再试')
+    fail()
+  },
+})
 const anim = ref(null) // 序列帧认出格子后的播放速度 { fps }
 const making = ref('') // 正在生成的格式
 async function downloadVideo(fmt) {
@@ -188,7 +199,7 @@ function showImage(asset) {
 }
 
 function onKey(e) {
-  if (props.id == null || e.ctrlKey || e.altKey || e.metaKey) return
+  if (props.id == null || model.value || e.ctrlKey || e.altKey || e.metaKey) return
   if (e.target.closest?.('input, textarea, video, [contenteditable]')) return
   const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
   if (d) { e.preventDefault(); emit('step', d) }
@@ -199,6 +210,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 watch(() => props.id, async (id) => {
   zoom.value = false
   sheet.value = false
+  model.value = false
   videoLoading.value = true
   videoError.value = ''
   if (id == null) return

@@ -274,7 +274,7 @@ def test_clear_cache(env, monkeypatch):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(b"x" * 10)
     c = TestClient(app_mod.app)
-    assert {x["key"]: x["size"] for x in c.get("/api/cache").json()} == {"thumbs": 10, "video": 10, "audio": 10, "zips": 0}
+    assert {x["key"]: x["size"] for x in c.get("/api/cache").json()} == {"thumbs": 10, "video": 10, "audio": 10, "models": 0, "zips": 0}
 
     clear = lambda *keys: c.post("/api/cache/clear", json={"keys": keys})  # noqa: E731
     assert clear("../assets").status_code == 400
@@ -721,3 +721,48 @@ def test_merge_versions(env, monkeypatch):
     unpack_images()
     assert get(topic="collect")[0] == ["Callingcard59.png"]
     assert get(removed=True)[0] == ["Callingcard59Big.png"]
+
+
+def test_models(env, monkeypatch):
+    """按对照表找到贴图用在哪个模型上；没解过的部件现场解，游戏更新后文件没了要说明原因。"""
+    from fastapi.testclient import TestClient
+    from zzzlib import app as app_mod, db as db_mod, models, unpack
+
+    tmp, settings = env
+    game = make_game(tmp, {"1.blk": "Texture2D/Ann_Body_D.png|8|8\nTexture2D/Ann_Body_N.png|8|8\nTexture2D/Other_D.png|8|8\nMesh/Mesh_Ann_Body|0|0"})
+    lib = tmp / "lib"
+    s = settings.save({
+        "game_dir": str(game), "library_dir": str(lib), "animestudio_cli": tool_path(tmp, "fake_animestudio.py"), "workers": 2,
+    })
+    assert run_job(lambda j: unpack.run_unpack(j, s, ["image"])).status == "done"
+    part = lambda name, file: {"name": name, "mesh": f"Mesh_{name}", "file": file, "textures": ["Ann_Body_D", None]}  # noqa: E731
+    table = {"version": "99.0", "models": [{"name": "Ann", "parts": [part("Ann_Body", "1.blk"), part("Ann_Weapon", "gone.blk")]}]}
+    (lib / "models.json").write_text(json.dumps(table), "utf-8")
+
+    c = TestClient(app_mod.app)
+    ids = {r["name"]: r["id"] for r in db_mod.get_db(lib).query("SELECT id, name FROM assets")}
+    has = {n: c.get(f"/api/assets/{i}").json()["has_model"] for n, i in ids.items()}
+    assert has == {"Ann_Body_D.png": True, "Ann_Body_N.png": True, "Other_D.png": False}
+    (model,) = c.get(f"/api/assets/{ids['Ann_Body_N.png']}/models").json()
+    assert [(p["name"], p["on"], p["textures"]) for p in model["parts"]] == [
+        ("Ann_Body", True, [ids["Ann_Body_D.png"], None]), ("Ann_Weapon", False, [ids["Ann_Body_D.png"], None]),
+    ]
+    assert c.get("/api/models/Ann/Ann_Body").text.startswith("v 0 0 0")
+    r = c.get("/api/models/Ann/Ann_Weapon")
+    assert r.status_code == 422 and "解包" in r.json()["detail"]
+
+    # 游戏版本和对照表不同：重新查找，再把模型全部解出来
+    table["models"][0]["parts"].pop()
+    monkeypatch.setattr(models, "_scan", lambda *a: table["models"])
+    job = run_job(lambda j: unpack.run_unpack(j, s, ["model"]))
+    assert job.status == "done" and job.stats["model"]["added"] == 1
+    assert json.loads((lib / "models.json").read_text("utf-8"))["version"] == "3.4.0"
+
+
+def test_model_map(tmp_path):
+    """资源清单按行读，路径只留文件名。"""
+    from zzzlib import models
+
+    p = tmp_path / "map.json"
+    p.write_text(json.dumps([{"Name": "a: b", "Container": "", "Source": "E:\\x\\1.blk", "PathID": -5, "Type": "Mesh"}], indent=2), "utf-8")
+    assert list(models.read_map(p)) == [("Mesh", "a: b", "1.blk", -5)]

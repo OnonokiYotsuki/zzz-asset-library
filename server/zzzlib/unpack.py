@@ -14,7 +14,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 
-from . import akpk, category, gamefs, usm, videos, voices
+from . import akpk, category, gamefs, models, usm, videos, voices
 from .db import Database, get_db
 from .jobs import Job
 from .settings import Settings
@@ -538,13 +538,15 @@ def run_unpack(job: Job, settings: Settings, kinds: list[str], retry_errors: boo
             run_audio(job, settings, db, data_dir, version, retry_errors)
         if "image" in kinds:
             run_images(job, settings, db, data_dir, version, retry_errors)
+        if "model" in kinds:
+            models.run(job, settings, data_dir)
         status = "cancelled" if job.cancel_event.is_set() else "done"
     except Exception:
         status = "cancelled" if job.cancel_event.is_set() else "error"
         raise
     finally:
         totals = {"added": 0, "updated": 0, "removed": 0, "errors": 0}
-        for k in ("image", "audio", "video"):
+        for k in ("image", "audio", "video", "model"):
             for f in totals:
                 totals[f] += job.stats.get(k, {}).get(f, 0)
         with db.write() as c:

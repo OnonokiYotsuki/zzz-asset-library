@@ -10,7 +10,7 @@ from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, frames, gamefs, media, tools, unpack, videos, voices
+from . import __version__, frames, gamefs, media, models, tools, unpack, videos, voices
 from . import settings as settings_mod
 from .category import CATEGORIES, TOPIC_ORDER
 from .db import get_db
@@ -126,7 +126,7 @@ def get_job():
 
 @app.post("/api/job/unpack")
 def start_unpack(data: dict = Body(default={})):
-    kinds = [k for k in data.get("kinds", ["image", "audio", "video"]) if k in KIND_SOURCE]
+    kinds = [k for k in data.get("kinds", ["image", "audio", "video"]) if k in KIND_SOURCE or k == "model"]
     if not kinds:
         raise HTTPException(400, "请至少选择一种素材")
     s = S()
@@ -138,8 +138,10 @@ def start_unpack(data: dict = Body(default={})):
             s = settings_mod.save({"image_categories": cats})
     retry = bool(data.get("retry_errors", True))
     if data.get("force") and not jobs.busy():
+        if "model" in kinds:
+            media.clear_cache(s, ["models"])
         with DB().write() as c:
-            for k in kinds:
+            for k in KIND_SOURCE.keys() & set(kinds):
                 c.execute(
                     "UPDATE sources SET status='pending', done_fingerprint=NULL WHERE kind=? AND status<>'removed'", (KIND_SOURCE[k],)
                 )
@@ -433,6 +435,7 @@ def get_asset(asset_id: int):
     ]
     a["export_name"] = media.export_name(a, ".mp4" if a["kind"] == "video" and S().hoyo_usm_command() else "")
     a["video_playable"] = bool(S().hoyo_usm_command())
+    a["has_model"] = bool(models.find(S(), a))
     return a
 
 
@@ -551,6 +554,17 @@ def asset_file(asset_id: int, download: bool = False, raw: bool = False):
         path = media.decode_audio(s, DB(), a)
     name = media.export_name(a, ".mp4" if path.suffix == ".mp4" else "").split("/")[-1]
     return FileResponse(path, filename=name if download else None, content_disposition_type="attachment" if download else "inline")
+
+
+@app.get("/api/assets/{asset_id}/models")
+def asset_models(asset_id: int):
+    """用到这张贴图的角色模型。"""
+    return models.describe(S(), DB(), _get_asset(asset_id))
+
+
+@app.get("/api/models/{model}/{part}")
+def model_part(model: str, part: str):
+    return FileResponse(models.mesh_file(S(), model, part), media_type="text/plain")
 
 
 # ------------------------------------------------------------------ 标签
@@ -692,7 +706,7 @@ if WEB_DIST.is_dir():
         f = WEB_DIST / path
         if path and f.is_file() and WEB_DIST in f.resolve().parents:
             return FileResponse(f)
-        return FileResponse(WEB_DIST / "index.html")
+        return FileResponse(WEB_DIST / "index.html", headers={"Cache-Control": "no-cache"})
 else:
 
     @app.get("/", include_in_schema=False)

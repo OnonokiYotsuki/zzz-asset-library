@@ -1,0 +1,372 @@
+"""角色的 3D 模型：每套模型由哪些部件拼成、部件贴哪张图、在哪个游戏文件里。
+
+这份对照表（models.json）随程序附带，看 3D 时按它现场解出部件。游戏更新后文件位置会变，
+解包时勾选 3D 模型会重新扫描游戏文件，把新的对照表存进素材库。
+
+对照表是这样查出来的：
+  角色预制体（Avatar_..._Model）→ 部件（SkinnedMeshRenderer）→ 材质 → 主贴图
+部件的网格常常单独存放，预制体里没有指向它，要按名字找：SeparateMesh_<预制体>_<部件> 或 <部件>。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import tempfile
+import threading
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from . import gamefs
+from .category import stem
+from .db import Database
+from .jobs import Job
+from .media import MediaError
+from .settings import Settings
+
+BUILT_IN = Path(__file__).with_name("models.json")
+PREFAB = r"^Avatar_.+_Model$"
+_node = re.compile(rb"([\w .\-]+)\x00\x01Model")  # FBX 里的节点名
+
+
+def _run(settings: Settings, source: Path, out: Path, *args: str, procs: set | None = None, on_line=None) -> int:
+    proc = subprocess.Popen(
+        [str(settings.animestudio_path), str(source), str(out), "--game", "ZZZ", *args],
+        cwd=out,  # 它会在当前目录建 Maps 文件夹
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if procs is not None:
+        procs.add(proc)
+    try:
+        for line in proc.stdout:
+            if on_line:
+                on_line(line.decode("utf-8", "replace"))
+        return proc.wait()
+    finally:
+        if procs is not None:
+            procs.discard(proc)
+
+
+# ---------------------------------------------------------------- 对照表
+
+def read_map(path: Path):
+    """逐行读 AnimeStudio 的资源清单（几百 MB，不能整个读进内存），返回 (类型, 名字, 文件, 编号)。"""
+    item: dict = {}
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            key, sep, value = line.strip().rstrip(",").partition(": ")
+            if not sep:
+                continue
+            item[key] = value
+            if key == '"Type"':
+                yield (
+                    json.loads(value), json.loads(item['"Name"']),
+                    re.split(r"[\\/]", json.loads(item['"Source"']))[-1], int(item['"PathID"']),
+                )
+
+
+class Catalog:
+    """从资源清单整理出对照表。"""
+
+    def __init__(self, settings: Settings, blocks: dict[str, Path], entries, job: Job):
+        self.settings, self.blocks, self.job = settings, blocks, job
+        self.procs: set = set()
+        job.on_cancel(lambda: [p.kill() for p in list(self.procs)])
+        self.mesh: dict = {}  # 编号 → (名字, 文件)
+        self.mesh_file: dict = {}  # 名字 → 文件
+        self.texture: dict = {}
+        self.material: dict = {}
+        self.prefab: dict = defaultdict(list)
+        for kind, name, blk, pid in entries:
+            if kind == "Mesh":
+                self.mesh[pid] = name, blk
+                self.mesh_file.setdefault(name, blk)
+            elif kind == "Texture2D":
+                self.texture[pid] = name
+            elif kind == "Material":
+                self.material[pid] = name, blk
+            elif kind == "Animator" and re.search(PREFAB, name) and blk not in self.prefab[name]:
+                self.prefab[name].append(blk)
+
+    def _export(self, blk: str, *args: str) -> dict[str, list[bytes]]:
+        self.job.check()
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            _run(self.settings, self.blocks[blk], Path(tmp), *args, procs=self.procs)
+            out: dict = defaultdict(list)
+            for p in sorted(Path(tmp).rglob("*")):
+                if p.suffix in (".json", ".fbx"):
+                    out[stem(p.name)].append(p.read_bytes())
+            return out
+
+    def _prefabs_in(self, blk: str) -> dict[str, list[dict]]:
+        """一个文件里的预制体，各有哪些部件：{预制体: [{name, mesh, materials}]}。"""
+        nodes = {
+            name: {m.decode() for m in _node.findall(data[0])}
+            for name, data in self._export(blk, "--types", "Animator", "--names", PREFAB).items()
+        }
+        parts: dict = {}
+        for data in self._export(blk, "--types", "SkinnedMeshRenderer", "GameObject:Parse", "--export_type", "JSON").get("SkinnedMeshRenderer", ()):
+            d = json.loads(data)
+            parts[d["m_GameObject"]["Name"]] = {
+                "name": d["m_GameObject"]["Name"], "mesh": d["m_Mesh"]["m_PathID"], "materials": [m["m_PathID"] for m in d["m_Materials"]],
+            }
+        return {name: [p for n, p in parts.items() if n in found] for name, found in nodes.items()}
+
+    def _main_textures(self, blk: str, names: set[str]) -> dict[str, str | None]:
+        out = {}
+        found = self._export(blk, "--types", "Material", "--names", "^(" + "|".join(map(re.escape, sorted(names))) + ")$", "--export_type", "JSON")
+        for name, data in found.items():
+            tex = json.loads(data[0])["m_SavedProperties"]["m_TexEnvs"]
+            tex = dict(tex) if isinstance(tex, dict) else {t["Key"]: t["Value"] for t in tex}
+            out[name] = self.texture.get((tex.get("_MainTex") or {}).get("m_Texture", {}).get("m_PathID"))
+        return out
+
+    def build(self) -> list[dict]:
+        with ThreadPoolExecutor(self.settings.workers) as pool:
+            blks = sorted({b for found in self.prefab.values() for b in found})
+            self.job.set_phase("整理角色模型的部件", len(blks))
+
+            def prefabs(blk):
+                found = self._prefabs_in(blk)
+                self.job.step(blk)
+                return found
+
+            models: dict = {}
+            def own_materials(part):  # 角色自己的材质都叫 MAT_...，有的副本用的是通用的特效材质
+                return sum(self.material.get(m, ("",))[0].upper().startswith("MAT_") for m in part["materials"])
+
+            for found in pool.map(prefabs, blks):
+                for name, parts in found.items():  # 同一个预制体存了好几份，合在一起
+                    kept = models.setdefault(name, {})
+                    for p in parts:
+                        if p["name"] not in kept or own_materials(p) > own_materials(kept[p["name"]]):
+                            kept[p["name"]] = p
+            models = {name: list(parts.values()) for name, parts in models.items()}
+
+            wanted: dict = defaultdict(set)
+            for parts in models.values():
+                for pid in (m for p in parts for m in p["materials"]):
+                    if pid in self.material:
+                        name, blk = self.material[pid]
+                        wanted[blk].add(name)
+            self.job.set_phase("查部件用哪张贴图", len(wanted))
+
+            def textures(item):
+                found = self._main_textures(*item)
+                self.job.step(item[0])
+                return found
+
+            main: dict = {}
+            for found in pool.map(textures, wanted.items()):
+                main.update(found)
+
+        out = []
+        for name, parts in sorted(models.items()):
+            rows = []
+            for p in parts:
+                if "HairShadow" in p["name"]:  # 游戏里用来画头发影子的，没有贴图
+                    continue
+                mesh = self.mesh.get(p["mesh"])
+                if not mesh:
+                    mesh = next(((n, self.mesh_file[n]) for n in (f"SeparateMesh_{name}_{p['name']}", p["name"]) if n in self.mesh_file), None)
+                if mesh:
+                    textures_ = [main.get(self.material[m][0]) if m in self.material else None for m in p["materials"]]
+                    rows.append({"name": p["name"], "mesh": mesh[0], "file": mesh[1], "textures": textures_})
+            if rows:
+                out.append({"name": re.sub(r"^Avatar_(?:Female|Male)_Size\d+_|_Model$", "", name), "parts": sorted(rows, key=lambda r: r["name"])})
+        return out
+
+
+def _version_key(version: str) -> list[int]:
+    return [int(n) for n in re.findall(r"\d+", version)]
+
+
+def load(settings: Settings) -> dict:
+    """对照表 {version, models}。素材库里存过新的就用新的。"""
+    table = json.loads(BUILT_IN.read_text("utf-8"))
+    try:
+        saved = json.loads((settings.library_path / "models.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return table
+    return saved if _version_key(saved["version"]) >= _version_key(table["version"]) else table
+
+
+_tables: dict = {}
+
+
+def _table(settings: Settings) -> dict:
+    """load 的结果留在内存里，对照表文件变了才重新读。"""
+    saved = settings.library_path / "models.json"
+    key = str(saved), saved.stat().st_mtime_ns if saved.is_file() else 0
+    if key not in _tables:
+        table = load(settings)
+        _tables.clear()
+        _tables[key] = table
+    return _tables[key]
+
+
+# ---------------------------------------------------------------- 看 3D
+
+def _base(texture: str) -> str:
+    """同一个部件的颜色、法线、材质贴图只有结尾不同：Ellen_Face_D、Ellen_Face_N。"""
+    return re.sub(r"_[A-Z]$", "", texture).lower()
+
+
+def find(settings: Settings, asset) -> list[dict]:
+    """用到这张贴图的模型，名字短的（原皮）在前。"""
+    if asset["kind"] != "image" or asset["category"] != "model":
+        return []
+    base = _base(stem(asset["name"]))
+    found = [m for m in _table(settings)["models"] if any(t and _base(t) == base for p in m["parts"] for t in p["textures"])]
+    return sorted(found, key=lambda m: (len(m["name"]), m["name"]))
+
+
+# 手里拿的和飘在旁边的东西，默认不显示
+EXTRA = re.compile(
+    r"Weapon|FX|Screen|PingMu|PET$|Watch|Cockpit|SeedSr|_Disc|Cannon|Floater|Sticker|Bullets|_Item|Leaf|Spoon|Mantou|Motuoche"
+    r"|Phone|Pendant|Badge|Belle_Head_|Props|Bangboo|Lantern|Daopian|Cissia_Line|Yuansy|Surfboard|Compact|Rina_(?:Ana|Dru)", re.I)
+BODY = re.compile(r"Lycaon_Weapon|Body_Weapon")  # 名字叫武器，其实是莱卡恩的腿、朱鸢的护甲
+
+
+def describe(settings: Settings, db: Database, asset) -> list[dict]:
+    """给界面用：每个部件贴哪些素材、默认显不显示。"""
+    found = find(settings, asset)
+    names = sorted({f"{t}.png" for m in found for p in m["parts"] for t in p["textures"] if t})
+    ids: dict = {}
+    for i in range(0, len(names), 500):
+        chunk = names[i:i + 500]
+        rows = db.query(
+            f"SELECT id, name FROM assets WHERE kind='image' AND removed=0 AND name IN ({','.join('?' * len(chunk))}) ORDER BY width", chunk
+        )
+        ids.update({r["name"]: r["id"] for r in rows})  # 有重名的用最大的
+    out = []
+    for m in found:
+        body = [p for p in m["parts"] if BODY.search(p["name"]) or not EXTRA.search(p["name"])]
+        shown = {p["name"] for p in body or m["parts"]}  # 模型本身就是武器时全部显示
+        out.append({"name": m["name"], "parts": [
+            {"name": p["name"], "on": p["name"] in shown, "textures": [ids.get(f"{t}.png") for t in p["textures"]]} for p in m["parts"]
+        ]})
+    return out
+
+
+def _blocks(data_dir: Path) -> dict[str, Path]:
+    """全部游戏文件。热更新替换掉的旧文件也算，里面的模型照样能用，不用每次热更新都重新查找。"""
+    return {p.name: p for root in reversed(gamefs.ROOTS) for p in (data_dir / root / "Blocks").rglob("*.blk")}
+
+
+_locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
+
+
+def _cached(settings: Settings, version: str, part: dict) -> Path:
+    name = re.sub(r"[^\w\-]", "_", f"{version}_{Path(part['file']).stem}_{part['mesh']}")
+    return settings.library_path / "cache" / "models" / f"{name}.obj"
+
+
+def _extract(settings: Settings, table: dict, blk: Path, procs: set | None = None) -> int:
+    """把一个游戏文件里用得到的网格都解出来，返回解出几个。"""
+    with _locks[blk.name]:
+        parts = {p["mesh"]: p for m in table["models"] for p in m["parts"] if p["file"] == blk.name}
+        todo = {name: out for name, p in parts.items() if not (out := _cached(settings, table["version"], p)).is_file()}
+        if not todo:
+            return 0
+        count = 0
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            names = "^(" + "|".join(map(re.escape, sorted(todo))) + ")$"
+            if _run(settings, blk, Path(tmp), "--types", "Mesh", "--names", names, procs=procs):
+                return 0  # 中途取消，文件可能只写了一半
+            for p in Path(tmp).rglob("*.obj"):
+                out = todo.pop(stem(p.name), None)
+                if out:
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    part = out.with_suffix(".part")
+                    part.write_bytes(p.read_bytes())
+                    os.replace(part, out)
+                    count += 1
+        return count
+
+
+def mesh_file(settings: Settings, model: str, part: str) -> Path:
+    """部件的网格（OBJ），没解过就现场从游戏文件里解。"""
+    table = _table(settings)
+    found = next((p for m in table["models"] if m["name"] == model for p in m["parts"] if p["name"] == part), None)
+    if not found:
+        raise MediaError("没有这个模型")
+    out = _cached(settings, table["version"], found)
+    if not out.is_file():
+        if not settings.animestudio_path.is_file():
+            raise MediaError("没有找到 AnimeStudio，请先到「设置」里安装")
+        data_dir = gamefs.find_data_dir(settings.game_dir)
+        if not data_dir:
+            raise MediaError("没有找到游戏目录，请先到「设置」里填写")
+        path = _blocks(data_dir).get(found["file"])
+        if path:
+            _extract(settings, table, path)
+        if not out.is_file():
+            raise MediaError("游戏更新后模型换了位置，请到「解包」页勾选 3D 模型解包一次")
+    return out
+
+
+# ---------------------------------------------------------------- 解包页：提前解出全部模型
+
+def _scan(job: Job, settings: Settings, blocks: dict[str, Path], procs: set) -> list[dict]:
+    """扫描全部游戏文件，重新整理对照表。"""
+    job.set_phase("游戏更新过，重新查找 3D 模型")
+
+    def progress(line: str):
+        m = re.search(r"\[(\d+)/(\d+)\] \w+ ([^\s,]+)", line)
+        if m:
+            job.done, job.total, job.current = int(m[1]), int(m[2]), m[3]
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        maps = []
+        for i, folder in enumerate(sorted({next(d for d in p.parents if d.name == "Blocks") for p in blocks.values()})):  # 热更新的在前
+            _run(
+                settings, folder, Path(tmp), "--types", "Animator", "Material", "Texture2D", "Mesh",
+                "--map_op", "AssetMap", "--map_type", "JSON", "--map_name", f"map{i}", procs=procs, on_line=progress,
+            )
+            job.check()
+            maps.append(Path(tmp) / f"map{i}.json")
+            if not maps[-1].is_file():
+                raise RuntimeError("AnimeStudio 没有生成资源清单，可以到「设置」里更新它")
+        entries = (e for m in maps for e in read_map(m))
+        return Catalog(settings, blocks, entries, job).build()
+
+
+def run(job: Job, settings: Settings, data_dir: Path) -> None:
+    if not settings.animestudio_path.is_file():
+        raise RuntimeError(f"找不到 AnimeStudio CLI：{settings.animestudio_path}，请在设置里配置或一键下载")
+    procs: set = set()
+    job.on_cancel(lambda: [p.kill() for p in list(procs)])
+    stats = job.stats.setdefault("model", {"added": 0, "updated": 0, "removed": 0, "errors": 0})
+    blocks = _blocks(data_dir)
+    version = gamefs.detect_version(data_dir)
+    table = load(settings)
+    files = {p["file"] for m in table["models"] for p in m["parts"]}
+    if (version and version != table["version"]) or not files <= blocks.keys():
+        table = {"version": version or table["version"], "models": _scan(job, settings, blocks, procs)}
+        if not table["models"]:
+            raise RuntimeError("没有在游戏文件里找到角色模型")
+        (settings.library_path / "models.json").write_text(json.dumps(table, ensure_ascii=False), "utf-8")
+        files = {p["file"] for m in table["models"] for p in m["parts"]}
+
+    job.set_phase(f"解包 3D 模型：{len(table['models'])} 个", len(files))
+
+    def work(name: str) -> int:
+        if job.cancel_event.is_set():
+            return 0
+        try:
+            count = _extract(settings, table, blocks[name], procs)
+            job.step(name)
+            return count
+        except OSError as e:
+            job.info(f"失败 {name}：{e}")
+            job.step(name, error=True)
+            return 0
+
+    with ThreadPoolExecutor(settings.workers) as pool:
+        stats["added"] = sum(pool.map(work, sorted(files)))
+    stats["errors"] = job.errors
+    job.check()
