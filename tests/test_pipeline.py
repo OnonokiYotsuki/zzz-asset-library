@@ -828,3 +828,15 @@ def test_align():
     assert models.align({"Body": {1: same}}, {"Body": [(-1, 1), (-0.3, 0.3), (0, 2)]}) == {}
     nothing = [[1.0, 0, 0, 0], [0, 1.0, 0, 0], [0, 0, 1.0, 0], [0, 0, 0, 1.0]]  # 占位的骨骼不算
     assert models.align({"Face": {1: turned}, "Eye": {1: nothing}}) == {}
+
+
+def test_spares():
+    """一个敌人的几套外观放在同一个模型里时只留一套，本来就挨着的部件不动。"""
+    from zzzlib import models
+
+    body, head = [(-1, 1), (-1, 1), (0, 2)], [(-0.3, 0.3), (-0.3, 0.3), (1.5, 2)]
+    boxes = {
+        "Monster_Ann": body, "Monster_AnnGrey": body, "Monster_AnnGrey_Badge": [(0, 0.1)] * 3, "Monster_Ann_Head": head,
+        "Ann_Hair_01": head, "Ann_Hair_02": head, "Ann_Arm_1": [(1, 2), (0, 1), (0, 1)], "Ann_Arm_2": [(1, 2), (0, 1), (0.2, 1.2)],
+    }
+    assert models.find_spares("Monster_Ann", boxes) == {"Monster_AnnGrey", "Monster_AnnGrey_Badge", "Ann_Hair_02"}

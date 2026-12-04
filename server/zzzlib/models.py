@@ -142,6 +142,41 @@ def align(parts: dict[str, dict], boxes: dict[str, list] | None = None) -> dict[
     return out
 
 
+def _overlap(a: list, b: list) -> float:
+    """两个范围重合的部分占多少，完全一样是 1。"""
+    both = one = other = 1.0
+    for (a0, a1), (b0, b1) in zip(a, b):
+        both *= max(0.0, min(a1, b1) - max(a0, b0))
+        one *= a1 - a0
+        other *= b1 - b0
+    return both / (one + other - both) if both else 0.0
+
+
+def find_spares(model: str, boxes: dict[str, list]) -> set[str]:
+    """一个敌人的几套外观（灰色版、Boss 版、几种发型）常放在同一个模型里，只留一套，返回其余的部件。
+
+    位置几乎一样的是同一个部件的另一套；名字不只差编号的、都是头发的，大半重合就算。脸、头发、面具只和同类比。
+    """
+    bare = lambda name: re.sub("^Monster_", "", name)  # noqa: E731
+    kept: list[str] = []
+    other: list[str] = []  # 另一套的名字开头，如 SecurityOperative_Bruiser，它的小零件也不要
+    for name in sorted(boxes, key=lambda n: (not bare(n).startswith(bare(model)), len(n), n)):
+        if any(f"{bare(name)}_".startswith(f"{o}_") for o in other):
+            continue
+        for k in kept:
+            kind, kept_kind = (re.findall("Face|Hair|Mask", n) for n in (name, k))
+            numbered = re.sub(r"\d+", "", name) == re.sub(r"\d+", "", k)  # 只差编号，多半是一套里的几块
+            limit = 0.2 if "Hair" in kind else 0.9 if numbered else 0.6
+            if kind == kept_kind and _overlap(boxes[name], boxes[k]) > limit:
+                words, kept_words = bare(name).split("_"), bare(k).split("_")
+                n = next((i for i, (a, b) in enumerate(zip(words, kept_words)) if a != b), len(words) - 1)
+                other.append("_".join(words[:n + 1]))
+                break
+        else:
+            kept.append(name)
+    return {n for n in boxes if any(f"{bare(n)}_".startswith(f"{o}_") for o in other)}
+
+
 class Catalog:
     """从资源清单整理出对照表。"""
 
@@ -282,10 +317,17 @@ class Catalog:
         for m in out:
             found = {p["name"]: bind[p["file"], p["mesh"]] for p in m["parts"] if (p["file"], p["mesh"]) in bind}
             fixes = align({n: pose for n, (pose, _) in found.items()}, {n: box for n, (_, box) in found.items() if not EXTRA.search(n)})
+            spares = find_spares(m["name"], {n: box for n, (_, box) in found.items() if not EXTRA_MONSTER.search(n)}) if _is_monster(m) else ()
             for p in m["parts"]:
                 if p["name"] in fixes:
                     p["matrix"] = fixes[p["name"]]
+                if p["name"] in spares:
+                    p["spare"] = True
         return out
+
+
+def _is_monster(model: dict) -> bool:
+    return model["name"].startswith(("Monster_", "Bangboo_"))
 
 
 def _version_key(version: str) -> list[int]:
@@ -377,8 +419,10 @@ def find_groups(rows, library: Path) -> dict[int, list[int]]:
 
 def thumb_file(settings: Settings, model: str) -> Path:
     """列表里的 3D 封面，由浏览器画好后存进来。"""
-    version = _table(settings.library_path)["version"]
-    return settings.library_path / "cache" / "thumbs" / (re.sub(r"[^\w\-]", "_", f"model_{version}_{model}") + ".webp")
+    table = _table(settings.library_path)
+    spares = sum("spare" in p for m in table["models"] if m["name"] == model for p in m["parts"])  # 显示的部件变了就重画
+    name = f"model_{table['version']}_{model}" + (f"_{spares}" if spares else "")
+    return settings.library_path / "cache" / "thumbs" / (re.sub(r"[^\w\-]", "_", name) + ".webp")
 
 
 def save_thumb(settings: Settings, model: str, data: bytes) -> None:
@@ -429,8 +473,8 @@ def describe(settings: Settings, db: Database, asset) -> list[dict]:
         ids.update({r["name"]: r["id"] for r in rows})  # 有重名的用最大的
     out = []
     for m in found:
-        extra = EXTRA_MONSTER if m["name"].startswith(("Monster_", "Bangboo_")) else EXTRA
-        body = [p for p in m["parts"] if BODY.search(p["name"]) or not extra.search(p["name"])]
+        extra = EXTRA_MONSTER if _is_monster(m) else EXTRA
+        body = [p for p in m["parts"] if not p.get("spare") and (BODY.search(p["name"]) or not extra.search(p["name"]))]
         shown = {p["name"] for p in body or m["parts"]}  # 模型本身就是武器时全部显示
         out.append({"name": m["name"], "parts": [
             {
