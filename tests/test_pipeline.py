@@ -443,7 +443,8 @@ def test_topic_rules():
         "Mindscape_1261_3.png": "role/意象影画",
         "IconNPC30001.png": "role/NPC 半身像",
         "IconNPCCircle30001.png": "role/NPC 头像",
-        "Callingcard59Big.png": "collect/名片",
+        "Callingcard59Big.png": "collect/名片图标", "ImgCardEvent03.png": "collect/名片", "ImgCardRole0021.png": "role/名片",
+        "TowerS203.png": "collect/勋章", "IconInterknotActivityCollaboration01.png": "interknot/头像",
         "weapon_7_single_size_512_512_1f.png": "misc",
         "C_01.png": "misc",
     }
@@ -467,7 +468,7 @@ def test_item_names():
 
     for name, want in {
         "Weapon_S_1021": "钢铁肉垫", "Weapon_S_1021_GaCha": "钢铁肉垫", "Weapon_B_Common_01Big": "「月相」-望", "Weapon_S_9999": None,
-        "ItemSuitFreedomBluesBig_S": "自由蓝调", "SuitFreedomBlues": "自由蓝调", "ItemSuitBranch&BladeSong_A": "折枝剑歌", "SuitBg": None,
+        "ItemSuitFreedomBluesBig_S": "自由蓝调", "SuitFreedomBlues": "自由蓝调", "ItemSuitBranch&BladeSong_A": "折枝剑歌", "SuitBg": None, "TowerS203": "无边末路Ⅲ",
     }.items():
         assert item_name(name) == want, name
     assert topic_of("ItemSuitSoulRockSmall_B.png") == topic_of("SuitSoulRock.png") == "weapon/驱动盘"
@@ -686,8 +687,8 @@ def test_merge_versions(env, monkeypatch):
     assert get(q="59Small")[0] == ["Callingcard59Small.png"]  # 只命中小图时也能找到
     assert get(folder="_无容器/Texture2D")[0] == ["Callingcard59.png", "Wall_D.png"]
     st = c.get("/api/stats", params={"merge": True}).json()
-    assert st["categories"] == {"ui": 5, "model": 1} and st["topics"] == {"ui": {"collect/名片": 1, "misc": 4}, "model": {"其他": 1}}
-    assert c.get("/api/stats").json()["topics"]["ui"]["collect/名片"] == 5
+    assert st["categories"] == {"ui": 5, "model": 1} and st["topics"] == {"ui": {"collect/名片图标": 1, "misc": 4}, "model": {"其他": 1}}
+    assert c.get("/api/stats").json()["topics"]["ui"]["collect/名片图标"] == 5
 
     # 旧素材库：重新打开时自动归类
     with db_mod.get_db(s.library_path).write() as w:

@@ -1,5 +1,5 @@
-"""音擎和驱动盘的游戏内名字，键是图片文件名里的代号。来自 Enka 公开的数据：
-https://github.com/EnkaNetwork/API-docs/tree/master/store/zzz （weapons.json、equipments.json、locs.json）
+"""音擎、驱动盘和勋章的游戏内名字，键是图片文件名里的代号。来自 Enka 公开的数据：
+https://github.com/EnkaNetwork/API-docs/tree/master/store/zzz （weapons.json、equipments.json、medals.json、locs.json）
 出了新的就在这里加，再把 category.RULES_VERSION 加一。
 """
 from __future__ import annotations
@@ -39,14 +39,35 @@ SUITS = {
     "SwingJazz": "摇摆爵士", "TheSkyAblaze": "拂晓行纪", "ThornedRose": "荆棘玫瑰", "ThunderMetal": "雷暴重金属",
     "WhiteWaterBallad": "沧浪行歌", "WoodpeckerElectro": "啄木鸟电音", "WutheringSalon": "呼啸沙龙", "YunkuiTales": "云岿如我",
 }
+MEDALS = {
+    "Assault01": "危局强袭·破阵", "Assault02": "危局强袭·崩解", "AssaultHard01": "危局强袭·肃清Ⅰ", "AssaultHard02": "危局强袭·肃清Ⅱ",
+    "AssaultHard03": "危局强袭·肃清Ⅲ", "AssaultHard04": "危局强袭·破殛", "AssaultHard05": "危局强袭·破殛",
+    "HardCoreBoss01": "拟境湮灭·游刃", "HardCoreBoss_Billy_02": "湮灭·闪耀之誓", "HardCoreBoss_Hayyot": "湮灭·赫由托",
+    "HardCoreBoss_HereticHunter": "湮灭·凶魁愚者", "HardCoreBoss_InfernalRevenant": "湮灭·熔狱行赭",
+    "HardCoreBoss_Norano_02": "湮灭·溺想者", "HardCoreBoss_Sunbringer_02": "湮灭·太初梦魇", "Shiyu01": "式舆防卫·锚点",
+    "Shiyu02": "式舆防卫·应变", "Shiyu03": "式舆防卫·继晷", "Tower01": "无尽攀登Ⅰ", "Tower02": "无尽攀登Ⅱ", "Tower03": "无尽攀登Ⅲ",
+    "Tower04": "无尽攀登Ⅳ", "Tower05": "无尽攀登Ⅴ", "Tower06": "无尽攀登·坦途", "TowerS201": "无边末路Ⅰ", "TowerS202": "无边末路Ⅱ",
+    "TowerS203": "无边末路Ⅲ", "TowerS204": "无边末路Ⅳ", "TowerS205": "无边末路Ⅴ", "TowerS206": "无边末路·穷途",
+    "TowerS301": "荣耀所眷Ⅰ", "TowerS302": "荣耀所眷Ⅱ", "TowerS303": "荣耀所眷Ⅲ", "TowerS304": "荣耀所眷Ⅳ",
+    "TowerS305": "荣耀所眷Ⅴ", "TowerS306": "荣耀所眷·冠冕", "TowerS401": "狂澜勋冠Ⅰ", "TowerS402": "狂澜勋冠Ⅱ",
+    "TowerS403": "狂澜勋冠Ⅲ", "TowerS404": "狂澜勋冠Ⅳ", "TowerS405": "狂澜勋冠Ⅴ", "TowerS406": "狂澜勋冠·极境", "Void01": "吞没",
+    "Void02": "以传奇之名", "Void03": "引领者", "Void04": "歧路 / 千面", "Void06": "侦探不止一个！", "Void07": "真相埋于虚无",
+    "ZenkovS101": "贝果计划·殷实", "ZenkovS102": "贝果计划·优渥", "ZenkovS103": "贝果计划·雄厚", "ZenkovS104": "贝果计划·豪客",
+    "ZenkovS105": "贝果计划·富翁", "ZenkovS106": "贝果计划·大富豪", "ZenkovS201": "贝果计划 II·殷实", "ZenkovS202": "贝果计划 II·优渥",
+    "ZenkovS203": "贝果计划 II·雄厚", "ZenkovS204": "贝果计划 II·豪客", "ZenkovS205": "贝果计划 II·富翁",
+    "ZenkovS206": "贝果计划 II·大富豪", "ZenkovS301": "古怪试炼·殷实", "ZenkovS302": "古怪试炼·优渥", "ZenkovS303": "古怪试炼·雄厚",
+    "ZenkovS304": "古怪试炼·豪客", "ZenkovS305": "古怪试炼·富翁", "ZenkovS306": "古怪试炼·大富豪", "ZenkovS401": "暗狱求生·殷实",
+    "ZenkovS402": "暗狱求生·优渥", "ZenkovS403": "暗狱求生·雄厚", "ZenkovS404": "暗狱求生·豪客", "ZenkovS405": "暗狱求生·富翁",
+    "ZenkovS406": "暗狱求生·大富豪",
+}
 _weapon = re.compile(r"^Weapon_([SAB]_(?:Common_)?\d+)")
 _suit = re.compile(r"^(?:Item)?Suit([A-Z][A-Za-z&]*?)(?:Big|Small)?(?:_[SABC])?$")
 
 
 def item_name(stem: str) -> str | None:
-    """音擎图片、音擎视频、驱动盘图片的名字，认不出返回 None。"""
+    """音擎图片、音擎视频、驱动盘和勋章图片的名字，认不出返回 None。"""
     if m := _weapon.match(stem):
         return WEAPONS.get(m[1])
     if m := _suit.match(stem):
         return SUITS.get(m[1])
-    return None
+    return MEDALS.get(stem)

@@ -56,7 +56,7 @@
 ## 数据来源
 
 - 剧情语音的原名、说话人和台词：[simon3000/zenless-voice](https://huggingface.co/datasets/simon3000/zenless-voice)。只下载文字部分，存在本地 `data/`，不放进仓库。
-- 角色、音擎和驱动盘的名字：[EnkaNetwork/API-docs](https://github.com/EnkaNetwork/API-docs/tree/master/store/zzz)，整理在 `roles.py` 和 `items.py` 里。
+- 角色、音擎、驱动盘和勋章的名字，角色的属性和特性：[EnkaNetwork/API-docs](https://github.com/EnkaNetwork/API-docs/tree/master/store/zzz)，整理在 `roles.py` 和 `items.py` 里。
 
 ## 开发
 
@@ -87,7 +87,7 @@ server/zzzlib/
   videos.py    视频分类
   voices.py    音频分类、语音名单
   roles.py     角色名单
-  items.py     音擎和驱动盘的名字
+  items.py     音擎、驱动盘和勋章的名字
   jobs.py      后台任务
 web/src/       Vue 3 + Naive UI 前端
 tests/         测试

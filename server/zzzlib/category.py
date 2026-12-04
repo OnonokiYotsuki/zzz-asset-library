@@ -20,7 +20,7 @@ CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
 ALL = frozenset(CATEGORIES)
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
-RULES_VERSION = "8"
+RULES_VERSION = "9"
 
 # 按顺序匹配，先命中先算。这些正则也会传给 AnimeStudio（.NET），只用两边通用的写法
 NAME_RULES = [
@@ -59,7 +59,7 @@ TOPIC_RULES = {cat: [(topic, re.compile(rx)) for topic, rx in rules] for cat, ru
         ("role/抽卡头像", r"^IconRole\d+.*GaCha"),
         ("role/聊天头像", r"^IconMessageRole"),
         ("role/角色碎片", r"^IconRole(?:Piece|Awaken)"),
-        ("role/横幅", r"^ImgCardRole"),
+        ("role/名片", r"^ImgCardRole"),
         ("role/时装图标", r"^Skin_"),
         ("role/NPC 半身像", r"^IconNPC\d"),
         ("role/NPC 头像", r"^IconNPCCircle"),
@@ -72,7 +72,9 @@ TOPIC_RULES = {cat: [(topic, re.compile(rx)) for topic, rx in rules] for cat, ru
         ("bangboo/碎片", r"^IconBangbooPiece"),
         ("bangboo/换装部件", r"^RidubooPart"),
         ("bangboo/其他", r"^(?:Icon)?Bangboo(?!MicroWeb)"),
-        ("collect/名片", r"^Callingcard"),
+        ("collect/名片", r"^ImgCard[A-Z].*\d$"),
+        ("collect/名片图标", r"^Callingcard"),
+        ("collect/勋章", r"^(?:Assault(?:Hard)?|Shiyu|Tower|TowerS|Void|ZenkovS)\d+$|^HardCoreBoss"),
         ("collect/壁纸", r"^(?:LiveWallpaper|IconWallpaperPiece)"),
         ("collect/表情", r"^IconEmoji"),
         ("collect/头像道具", r"^ItemProfile"),
@@ -87,7 +89,7 @@ TOPIC_RULES = {cat: [(topic, re.compile(rx)) for topic, rx in rules] for cat, ru
         ("weapon/驱动盘", r"^ItemSuit|^Suit(?!Bg|Tab|Edit|Label|Mark|Patten|Position)[A-Z]"),
         ("tutorial", r"^Tutorial"),
         ("interknot/帖子配图", r"^InterKnotPost"),
-        ("interknot/头像", r"^IconInterKnot"),
+        ("interknot/头像", r"^IconInterKnot|^IconInterknotActivity"),
     ],
     "seq": [
         ("空洞电视", r"^(?:EventIcon|EvenIcon|EventState|EventEState|EventVideo|BigTV|TV_|HollowItem|Railroad)"),

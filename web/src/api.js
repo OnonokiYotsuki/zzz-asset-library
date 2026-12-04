@@ -103,7 +103,7 @@ export const IMAGE_TOPICS = [
   { value: 'bangboo', label: '邦布' },
   { value: 'monster', label: '敌人' },
   { value: 'weapon', label: '音擎和驱动盘' },
-  { value: 'collect', label: '名片、壁纸、收藏', hint: '还有表情、挂件、头像道具' },
+  { value: 'collect', label: '名片、壁纸、收藏', hint: '还有勋章、表情、挂件、头像道具' },
   { value: 'interknot', label: '绳网' },
   { value: 'tutorial', label: '教程' },
   { value: 'misc', label: '其他界面', hint: '按钮、边框、文字等' },
