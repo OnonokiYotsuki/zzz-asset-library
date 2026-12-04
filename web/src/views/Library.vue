@@ -15,10 +15,45 @@
       </div>
 
       <div class="section">
-        <div class="item" :class="{ on: isAll }" @click="resetFilters()">全部</div>
-        <div class="item" :class="{ on: fav }" @click="resetFilters(); fav = true">
+        <div class="item" :class="{ on: isAll }" @click="resetFilters(); category = ''">全部</div>
+        <div class="item" :class="{ on: fav }" @click="resetFilters(); category = ''; fav = true">
           ★ 收藏 <span class="dim">{{ stats.favorites || 0 }}</span>
         </div>
+      </div>
+
+      <div class="section" v-if="kind !== 'video' && roles.length">
+        <div class="item" :class="{ on: role }" @click="pickRole = true">
+          {{ role ? `角色：${roleName}` : '按角色看…' }}
+          <n-button v-if="role" text size="tiny" title="取消角色筛选" @click.stop="setRole('')">✕</n-button>
+        </div>
+      </div>
+
+      <div class="section" v-if="categoryList.length">
+        <div class="title">种类</div>
+        <template v-for="c in categoryList" :key="c.value">
+          <div
+            class="item" :title="c.hint" :class="{ on: category === c.value && !activeTopic }"
+            @click="setCategory(c.value)"
+          >
+            {{ c.label }} <span class="dim">{{ stats.categories?.[c.value] || 0 }}</span>
+          </div>
+          <div v-if="category === c.value && topicTree.length > 1" class="topics">
+            <template v-for="t in topicTree" :key="t.value">
+              <div
+                class="item" :title="t.hint" :class="{ on: activeTopic === t.value }"
+                @click="setTopic(activeTopic === t.value ? '' : t.value)"
+              >
+                {{ t.label }} <span class="dim">{{ t.n }}</span>
+              </div>
+              <div v-if="t.children.length && activeTopic.split('/')[0] === t.value" class="chips">
+                <button
+                  v-for="s in t.children" :key="s.value" :class="{ on: activeTopic === s.value }" :title="`${s.n} 个`"
+                  @click="setTopic(activeTopic === s.value ? t.value : s.value)"
+                >{{ s.label }}</button>
+              </div>
+            </template>
+          </div>
+        </template>
       </div>
 
       <div class="section" v-if="newVersions.length">
@@ -44,7 +79,7 @@
         </div>
         <div
           v-for="t in tags" :key="t.id" class="item"
-          :class="{ on: tag === t.id }" @click="resetFilters(); tag = t.id"
+          :class="{ on: tag === t.id }" @click="resetFilters(); category = ''; tag = t.id"
         >
           <i class="dot" :style="{ background: t.color }"></i>{{ t.name }} <span class="dim">{{ t.n }}</span>
         </div>
@@ -53,7 +88,7 @@
 
       <div class="section tree">
         <div class="title">目录</div>
-        <FolderTree :kind="kind" :reload-key="reloadKey" v-model="folder" />
+        <FolderTree :kind="kind" :category="category" :topic="activeTopic" :role="activeRole" :reload-key="reloadKey" v-model="folder" />
       </div>
     </aside>
 
@@ -68,6 +103,7 @@
         </n-input>
         <n-select v-model:value="sort" :options="sortOptions" style="width: 140px" size="medium" />
         <n-checkbox v-model:checked="showRemoved">显示已移除</n-checkbox>
+        <n-checkbox v-if="kind === 'image'" v-model:checked="merge" title="同一张图的不同版本、同一个 3D 模型的贴图只显示一张，点开可以看全部">合并同图</n-checkbox>
         <span class="dim count">{{ total }} 个</span>
         <span v-if="folder" class="crumb">
           📁 {{ folder }} <n-button text size="tiny" @click="folder = ''">✕</n-button>
@@ -86,6 +122,9 @@
         <n-button size="small" @click="tagDialog = true">打标签</n-button>
         <n-button size="small" @click="batchFav(true)">★ 收藏</n-button>
         <n-button size="small" @click="batchFav(false)">取消收藏</n-button>
+        <n-select
+          v-if="hasSeq" v-model:value="seqFormat" size="small" style="width: 150px" :options="SEQ_FORMATS"
+        />
         <n-button size="small" type="primary" @click="exportFolder([...selected])">导出到文件夹</n-button>
         <n-button size="small" @click="exportZip([...selected])" :loading="zipping">打包下载</n-button>
       </div>
@@ -102,19 +141,22 @@
         <!-- 图片网格 -->
         <div v-if="kind === 'image'" class="grid">
           <div
-            v-for="a in items" :key="a.id" class="card"
+            v-for="a in items" :key="a.id" :data-id="a.id" class="card"
+            v-memo="[a, a.favorite, a.frames, a.note, a.tags, a.removed, a.sizes, a.model, selected.has(a.id), selectMode || selected.size > 0]"
             :class="{ sel: selected.has(a.id), removed: a.removed }"
             @click="onClick(a, $event)"
           >
             <div class="thumb checker">
-              <img :src="`/api/assets/${a.id}/thumb`" loading="lazy" :alt="a.name" />
+              <model-thumb v-if="a.model" :asset="a" />
+              <img v-else :src="cardUrl(a)" loading="lazy" :alt="a.name" :class="{ seq: a.category === 'seq' }" />
               <span v-if="a.favorite" class="fav">★</span>
+              <span v-if="a.sizes > 1" class="sizes">{{ a.sizes }} {{ a.model ? '张贴图' : a.category === 'seq' ? '个版本' : a.topic === 'role/意象影画' ? '张' : '种大小' }}</span>
               <span v-if="selectMode || selected.size" class="check">{{ selected.has(a.id) ? '✓' : '' }}</span>
             </div>
             <div class="meta">
-              <div class="name ellipsis" :title="a.name">{{ a.note || a.name }}</div>
+              <div class="name ellipsis" :title="a.name">{{ a.note || a.title || a.model?.name || a.name }}</div>
               <div class="sub dim">
-                {{ a.width }}×{{ a.height }}
+                {{ a.model ? `3D 模型${a.speaker ? ' · ' + a.speaker : ''}` : `${a.width}×${a.height}` }}
                 <i v-for="t in a.tags" :key="t.id" class="dot" :style="{ background: t.color }" :title="t.name"></i>
               </div>
             </div>
@@ -124,7 +166,7 @@
         <!-- 音频列表 -->
         <div v-else-if="kind === 'audio'" class="alist">
           <div
-            v-for="a in items" :key="a.id" class="arow"
+            v-for="a in items" :key="a.id" :data-id="a.id" class="arow"
             :class="{ sel: selected.has(a.id), playing: playingId === a.id, removed: a.removed }"
             @click="onClick(a, $event)"
           >
@@ -136,7 +178,10 @@
             <span class="aname ellipsis">
               <span v-if="a.favorite" class="star">★</span>
               <b v-if="a.note">{{ a.note }}</b>
-              <span class="mono" :class="{ dim: a.note }">{{ a.name }}</span>
+              <span v-if="a.title" class="ellipsis" :class="{ dim: a.note }" :title="`${a.text}\n${a.title}`">
+                <span v-if="a.speaker" class="dim">{{ a.speaker }}：</span>{{ a.text || a.title }}
+              </span>
+              <span v-else class="mono" :class="{ dim: a.note }">{{ a.name }}</span>
             </span>
             <span class="afolder dim ellipsis">{{ a.folder }}</span>
             <span class="atags">
@@ -149,7 +194,7 @@
         <!-- 视频列表 -->
         <div v-if="kind === 'video'" class="alist">
           <div
-            v-for="a in items" :key="a.id" class="arow vrow"
+            v-for="a in items" :key="a.id" :data-id="a.id" class="arow vrow"
             :class="{ sel: selected.has(a.id), removed: a.removed }"
             @click="onClick(a, $event)"
           >
@@ -158,7 +203,8 @@
             <span class="aname ellipsis">
               <span v-if="a.favorite" class="star">★</span>
               <b v-if="a.note">{{ a.note }}</b>
-              <span :class="{ dim: a.note }">{{ a.name }}</span>
+              <span v-if="a.title" :class="{ dim: a.note }">{{ a.title }}</span>
+              <span :class="{ dim: a.note || a.title }">{{ a.name }}</span>
             </span>
             <span class="afolder dim ellipsis">{{ a.folder }}</span>
             <span class="atags">
@@ -176,8 +222,9 @@
     </section>
 
     <AssetDetail
+      :merge="merge"
       v-model:id="detailId" :tags="tags" @changed="onDetailChanged" @tags-changed="loadTags"
-      @play="togglePlay" :playing-id="playingId"
+      @play="togglePlay" :playing-id="playingId" @step="stepDetail"
     />
 
     <audio ref="player" @ended="playingId = null" @pause="onPause" />
@@ -196,22 +243,40 @@
       </template>
     </n-modal>
 
+    <RolePicker v-model:show="pickRole" :roles="roles" :value="role" @pick="setRole" />
     <TagManager v-model:show="manageTags" :tags="tags" @changed="loadTags(); reload()" />
   </div>
 </template>
 
 <script setup>
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onActivated, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { NButton, NCheckbox, NInput, NModal, NSelect, NSpace, NSpin, NTag, useMessage } from 'naive-ui'
-import { api, downloadZip, formatDuration, formatSize } from '../api'
+import { api, downloadZip, formatDuration, formatSize, IMAGE_CATEGORIES, IMAGE_TOPICS, SEQ_FORMATS, cardUrl, seqFormat } from '../api'
 import FolderTree from '../components/FolderTree.vue'
 import AssetDetail from '../components/AssetDetail.vue'
+import ModelThumb from '../components/ModelThumb.vue'
+import RolePicker from '../components/RolePicker.vue'
 import TagManager from '../components/TagManager.vue'
 
 const msg = useMessage()
 const PAGE = 120
 
 const kind = ref(localStorage.getItem('zzz.kind') || 'image')
+// 图片、音频、视频各记各的种类
+const categories = ref({ image: localStorage.getItem('zzz.category') ?? 'ui', audio: '', video: '' })
+const category = computed({
+  get: () => categories.value[kind.value],
+  set: (v) => { categories.value[kind.value] = v },
+})
+const topic = ref('') // 当前种类的小类，如 story 或 story/C02a
+const activeTopic = computed(() => (category.value ? topic.value : ''))
+const roles = ref([])
+const role = ref('') // 只看某个角色的图或语音
+const pickRole = ref(false)
+const activeRole = computed(() => (kind.value === 'video' ? '' : role.value))
+const roleName = computed(() => roles.value.find((r) => r.id === role.value)?.name)
+const merge = ref(localStorage.getItem('zzz.merge') !== '0')
 const qInput = ref('')
 const q = ref('')
 const folder = ref('')
@@ -251,49 +316,104 @@ const zipping = ref(false)
 const scroller = ref(null)
 const sentinel = ref(null)
 
-const isAll = computed(() => !fav.value && !tag.value && !newIn.value && !updatedIn.value)
+const isAll = computed(() => !category.value && !activeRole.value && !fav.value && !tag.value && !newIn.value && !updatedIn.value)
+// 视频和音频的种类由后端直接给出中文名
+const categoryList = computed(() => (kind.value === 'image' ? IMAGE_CATEGORIES
+  : Object.keys(stats.value.categories || {}).map((c) => ({ value: c, label: c }))))
+const topicTree = computed(() => {
+  const tops = new Map()
+  for (const [value, n] of Object.entries(stats.value.topics?.[category.value] || {})) {
+    const [top, sub] = value.split('/')
+    if (!tops.has(top)) {
+      tops.set(top, { value: top, label: top, ...IMAGE_TOPICS.find((t) => t.value === top), children: [], n: 0 })
+    }
+    const t = tops.get(top)
+    t.n += n
+    if (sub) t.children.push({ value, label: sub, n })
+  }
+  for (const t of tops.values()) {
+    // 剧情、地点、角色名按字母排，中文的后端已经排好
+    if (t.children.every((c) => /^[A-Z]\w*$/i.test(c.label))) {
+      t.children.sort((x, y) => x.label.localeCompare(y.label, 'en', { numeric: true }))
+    }
+  }
+  return [...tops.values()]
+})
 const newVersions = computed(() => (stats.value.versions || []).filter((v) => v.version !== stats.value.baseline))
+// 全选时有些还没加载出来，按当前种类判断
+const hasSeq = computed(() => kind.value === 'image' && (category.value === 'seq'
+  || items.value.some((a) => a.category === 'seq' && selected.value.has(a.id))
+  || (!category.value && selected.value.size > items.value.length)))
 const tagOptions = computed(() => tags.value.map((t) => ({ label: t.name, value: t.name })))
 
 function filters() {
   return {
     kind: kind.value, q: q.value, folder: folder.value, tag: tag.value, fav: fav.value,
     new_in: newIn.value, updated_in: updatedIn.value, removed: showRemoved.value,
+    category: category.value, topic: activeTopic.value, role: activeRole.value, merge: kind.value === 'image' && merge.value,
   }
 }
 
 function resetFilters() {
-  fav.value = false; tag.value = null; newIn.value = ''; updatedIn.value = ''
+  fav.value = false; tag.value = null; newIn.value = ''; updatedIn.value = ''; role.value = ''
 }
 
 function setKind(k) {
   if (kind.value === k) return
   kind.value = k
+  items.value = []
   localStorage.setItem('zzz.kind', k)
+  stats.value = { ...stats.value, categories: {}, topics: {} }
+  topic.value = ''
   folder.value = ''
   selected.value = new Set()
+}
+
+function setCategory(c) {
+  // 在小类里点它所属的种类，先回到整个种类
+  if (!(activeTopic.value && category.value === c)) category.value = category.value === c ? '' : c
+  topic.value = ''
+  folder.value = ''
+}
+
+function setRole(id) {
+  resetFilters()
+  role.value = id
+  // 先看这个角色的全部图，再按种类细看
+  category.value = id || kind.value !== 'image' ? '' : 'ui'
+  topic.value = ''
+  folder.value = ''
+}
+
+function setTopic(t) {
+  topic.value = t
+  folder.value = ''
 }
 
 let loadToken = 0
 async function reload() {
   const token = ++loadToken
-  items.value = []
   done.value = false
   loading.value = false
-  if (scroller.value) scroller.value.scrollTop = 0
-  await loadMore(token)
+  await loadMore(token, true)
 }
 
-async function loadMore(token = loadToken) {
+// reset：换了筛选条件，新结果到了再替换旧列表，避免闪一下空白
+async function loadMore(token = loadToken, reset = false) {
   if (loading.value || done.value) return
   loading.value = true
   try {
-    const r = await api.get('/api/assets', { ...filters(), sort: sort.value, offset: items.value.length, limit: PAGE })
+    const r = await api.get('/api/assets', { ...filters(), sort: sort.value, offset: reset ? 0 : items.value.length, limit: PAGE })
     if (token !== loadToken) return
-    items.value.push(...r.items)
+    if (reset) {
+      items.value = r.items
+      if (scroller.value) scroller.value.scrollTop = 0
+    } else items.value.push(...r.items)
     total.value = r.total
     done.value = items.value.length >= r.total
   } catch (e) {
+    if (token !== loadToken) return
+    if (reset) items.value = []
     msg.error('加载失败：' + e.message)
     done.value = true
   } finally {
@@ -301,14 +421,17 @@ async function loadMore(token = loadToken) {
   }
   await nextTick()
   // 页面还没铺满就继续加载
-  if (token === loadToken && !done.value && sentinel.value && scroller.value) {
+  if (token === loadToken && !done.value && sentinel.value && scroller.value?.clientHeight) {
     const r = sentinel.value.getBoundingClientRect()
     if (r.top < scroller.value.getBoundingClientRect().bottom + 400) loadMore(token)
   }
 }
 
 async function loadStats() {
-  try { stats.value = await api.get('/api/stats', { kind: kind.value }) } catch {}
+  try { stats.value = await api.get('/api/stats', { kind: kind.value, merge: merge.value, role: activeRole.value }) } catch {}
+}
+async function loadRoles() {
+  try { roles.value = await api.get('/api/roles', { kind: kind.value }) } catch {}
 }
 async function loadTags() {
   try { tags.value = await api.get('/api/tags', { kind: kind.value }) } catch {}
@@ -316,8 +439,11 @@ async function loadTags() {
 
 let qTimer
 watch(qInput, (v) => { clearTimeout(qTimer); qTimer = setTimeout(() => (q.value = v.trim()), 300) })
-watch([kind, q, folder, tag, fav, newIn, updatedIn, showRemoved, sort], reload)
-watch(kind, () => { loadStats(); loadTags() })
+watch([kind, category, activeTopic, activeRole, merge, q, folder, tag, fav, newIn, updatedIn, showRemoved, sort], reload)
+watch(merge, (v) => { localStorage.setItem('zzz.merge', v ? '1' : '0'); loadStats() })
+watch(() => categories.value.image, (v) => localStorage.setItem('zzz.category', v))
+watch(kind, () => { loadStats(); loadTags(); loadRoles() })
+watch(activeRole, loadStats)
 
 // ---- 选择
 function toggleSelectMode() {
@@ -327,7 +453,7 @@ function toggleSelectMode() {
 function onClick(a, ev) {
   const multi = selectMode.value || ev.ctrlKey || ev.metaKey || ev.shiftKey || selected.value.size > 0
   if (!multi) {
-    detailId.value = a.id
+    detailId.value = cardId = a.id
     return
   }
   const s = new Set(selected.value)
@@ -382,7 +508,7 @@ async function refreshTagsOfVisible() {
 }
 async function exportFolder(ids) {
   try {
-    const r = await api.post('/api/export/folder', { ids })
+    const r = await api.post('/api/export/folder', { ids, seq: seqFormat.value, merge: merge.value })
     if (r.job) msg.info('导出任务已开始，可以在顶部看到进度')
     else if (r.failed.length) msg.warning(`导出 ${r.ok} 个，失败 ${r.failed.length} 个：${r.failed[0].error}`)
     else msg.success(`已导出 ${r.ok} 个到 ${r.target}`)
@@ -393,7 +519,7 @@ async function exportFolder(ids) {
 async function exportZip(ids) {
   zipping.value = true
   try {
-    const failed = await downloadZip(ids)
+    const failed = await downloadZip(ids, merge.value)
     if (failed) msg.warning(`有 ${failed} 个素材没能打包`)
   } catch (e) {
     msg.error('打包失败：' + e.message)
@@ -405,8 +531,18 @@ async function exportZip(ids) {
 // ---- 详情回写
 function onDetailChanged(a) {
   const it = items.value.find((x) => x.id === a.id)
-  if (it) Object.assign(it, { favorite: a.favorite, note: a.note, tags: a.tags })
+  if (it) Object.assign(it, { favorite: a.favorite, note: a.note, tags: a.tags, frames: a.frames })
   loadStats()
+}
+
+let cardId = null // 详情里可能切到了同一张图的其他版本，上一个、下一个按列表里的卡片算
+async function stepDetail(d) {
+  const i = items.value.findIndex((x) => x.id === cardId) + d
+  if (i >= items.value.length) await loadMore()
+  const next = items.value[i]
+  if (!next || detailId.value == null) return
+  detailId.value = cardId = next.id
+  scroller.value?.querySelector(`[data-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' })
 }
 
 // ---- 音频播放
@@ -444,10 +580,29 @@ function onPause() {
   if (player.value && player.value.ended) playingId.value = null
 }
 
+// ---- 切到其他页面再回来时，保留筛选和滚动位置
+let savedTop = 0
+let savedLibrary = null
+onBeforeRouteLeave(() => {
+  savedTop = scroller.value?.scrollTop || 0
+  savedLibrary = stats.value.library
+  detailId.value = null
+  player.value?.pause()
+  playingId.value = null
+})
+onActivated(async () => {
+  if (savedLibrary === null) return
+  scroller.value.scrollTop = savedTop
+  await loadStats()
+  if (stats.value.library !== savedLibrary) { loadTags(); loadRoles(); reloadKey.value++; reload() } // 换了素材库目录
+})
+
 // ---- 无限滚动
 let observer
 onMounted(async () => {
-  await Promise.all([loadStats(), loadTags()])
+  loadStats()
+  loadTags()
+  loadRoles()
   reload()
   observer = new IntersectionObserver((entries) => {
     if (entries.some((e) => e.isIntersecting)) loadMore()
@@ -455,7 +610,7 @@ onMounted(async () => {
   observer.observe(sentinel.value)
 })
 const offJob = inject('onJobFinished')((j) => {
-  if (j.kind === 'unpack') { loadStats(); loadTags(); reloadKey.value++; reload() }
+  if (j.kind === 'unpack' || j.kind === 'tools') { loadStats(); loadTags(); loadRoles(); reloadKey.value++; reload() }
 })
 onUnmounted(() => { observer?.disconnect(); offJob() })
 </script>
@@ -464,8 +619,10 @@ onUnmounted(() => { observer?.disconnect(); offJob() })
 .lib { display: flex; height: 100%; color: #e8e8ea; }
 .side {
   width: 260px; flex-shrink: 0; border-right: 1px solid var(--border); background: var(--panel);
-  display: flex; flex-direction: column; overflow: hidden;
+  display: flex; flex-direction: column; overflow: hidden auto;
 }
+.side > * { flex-shrink: 0; }
+.side, .scroller { scrollbar-color: #555 transparent; }
 .kinds { display: flex; gap: 6px; padding: 12px; }
 .kinds button {
   flex: 1; padding: 8px 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2);
@@ -474,7 +631,7 @@ onUnmounted(() => { observer?.disconnect(); offJob() })
 .kinds button span { font-size: 12px; opacity: .7; margin-left: 4px; }
 .kinds button.on { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
 .section { padding: 4px 8px 10px; border-bottom: 1px solid var(--border); }
-.section.tree { flex: 1; min-height: 0; display: flex; flex-direction: column; border-bottom: 0; }
+.section.tree { flex: 1 0 280px; min-height: 0; display: flex; flex-direction: column; border-bottom: 0; }
 .title {
   display: flex; justify-content: space-between; align-items: center;
   font-size: 12px; color: var(--text-dim); padding: 8px 8px 4px; letter-spacing: 1px;
@@ -483,6 +640,17 @@ onUnmounted(() => { observer?.disconnect(); offJob() })
   padding: 5px 8px; border-radius: 5px; cursor: pointer; font-size: 13px; display: flex; align-items: center; gap: 6px;
 }
 .item .dim { margin-left: auto; font-size: 12px; }
+.topics { margin: 2px 0 4px 10px; padding-left: 4px; border-left: 1px solid var(--border); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 6px 8px; max-height: 190px; overflow: auto; scrollbar-width: thin; }
+.chips button {
+  border: 1px solid var(--border); border-radius: 4px; background: var(--panel-2); color: var(--text-dim);
+  font-size: 11px; padding: 2px 6px; cursor: pointer;
+}
+.chips button.on { background: var(--accent); color: #111; }
+.sizes {
+  position: absolute; right: 6px; bottom: 6px; font-size: 11px; padding: 1px 6px; border-radius: 8px;
+  background: #000a; color: #fff;
+}
 .item:hover { background: var(--panel-2); }
 .item.on { background: #f5c40022; color: var(--accent); }
 .hint { font-size: 12px; padding: 2px 8px; }
@@ -508,10 +676,15 @@ onUnmounted(() => { observer?.disconnect(); offJob() })
   transition: border-color .12s, transform .12s;
 }
 .card:hover { border-color: #f5c40088; }
+/* 屏幕外的卡片不渲染 */
+.card, .arow { content-visibility: auto; }
+.card { contain-intrinsic-size: auto 150px auto 200px; }
+.arow { contain-intrinsic-size: auto 600px auto 44px; }
 .card.sel { border-color: var(--accent); }
 .card.removed { opacity: .45; }
 .thumb { position: relative; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; }
 .thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.thumb img.seq, .thumb img.model { width: 100%; height: 100%; }
 .fav { position: absolute; top: 4px; right: 6px; color: var(--accent); text-shadow: 0 0 3px #000; }
 .check {
   position: absolute; top: 6px; left: 6px; width: 18px; height: 18px; border-radius: 4px; border: 2px solid #fff8;
@@ -528,6 +701,7 @@ onUnmounted(() => { observer?.disconnect(); offJob() })
   align-items: center; gap: 12px; padding: 6px 10px; border-radius: 6px; cursor: pointer; background: var(--panel);
   border: 1px solid transparent; font-size: 13px;
 }
+.arow:not(.vrow) { grid-template-columns: 34px 18px minmax(140px, 5fr) minmax(90px, 1fr) minmax(0, 1fr) 70px; }
 .arow:hover { border-color: #f5c40066; }
 .arow.sel { border-color: var(--accent); background: #f5c40012; }
 .arow.playing { background: #f5c40020; }

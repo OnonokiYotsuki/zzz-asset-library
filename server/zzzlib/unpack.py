@@ -14,7 +14,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 
-from . import akpk, gamefs, usm
+from . import akpk, category, gamefs, models, usm, videos, voices
 from .db import Database, get_db
 from .jobs import Job
 from .settings import Settings
@@ -70,7 +70,7 @@ def sync_sources(db: Database, files: list[gamefs.GameFile], kind: str, version:
                 added += 1
             elif row["fingerprint"] != f.fingerprint or row["status"] == "removed":
                 c.execute(
-                    "UPDATE sources SET location=?, size=?, fingerprint=?, status='pending', error=NULL, updated_version=?, updated_at=? WHERE id=?",
+                    "UPDATE sources SET location=?, size=?, fingerprint=?, done_fingerprint=NULL, status='pending', error=NULL, updated_version=?, updated_at=? WHERE id=?",
                     (f.location, f.size, f.fingerprint, version, now(), row["id"]),
                 )
                 changed += 1
@@ -84,12 +84,15 @@ def sync_sources(db: Database, files: list[gamefs.GameFile], kind: str, version:
     return {"files": len(files), "added": added, "changed": changed, "removed": removed, "pending": pending}
 
 
-def mark_orphans_removed(db: Database, kind: str) -> int:
+def mark_orphans_removed(db: Database, kind: str, categories: frozenset[str] = category.ALL) -> int:
+    """来源文件已从游戏里消失的素材标记为已移除。没在解包的图片种类不动，因为不知道它们是否挪到了别的文件。"""
+    cats = sorted(categories)
+    cond = "" if categories == category.ALL else f" AND category IN ({','.join('?' * len(cats))})"
     with db.write() as c:
         cur = c.execute(
             "UPDATE assets SET removed=1, updated_at=datetime('now') WHERE kind=? AND removed=0 AND source_id IN"
-            " (SELECT id FROM sources WHERE status='removed')",
-            (kind,),
+            f" (SELECT id FROM sources WHERE status='removed'){cond}",
+            (kind, *(cats if cond else ())),
         )
         return cur.rowcount
 
@@ -131,37 +134,54 @@ def _image_size(path: Path) -> tuple[int | None, int | None]:
         return None, None
 
 
-def build_cli_command(settings: Settings, blk: Path, out_dir: Path) -> list[str]:
+def build_cli_command(
+    settings: Settings, blk: Path, out_dir: Path, types: list[str] | None = None, names: list[str] | None = None
+) -> list[str]:
     cmd = [
         str(settings.animestudio_path),
         str(blk),
         str(out_dir),
         "--game", "ZZZ",
-        "--types", *settings.image_types,
+        "--types", *(types or settings.image_types),
         "--group_assets", "ByContainer",
         "--export_type", "Convert",
     ]
     if settings.container_filter.strip():
         cmd += ["--containers", settings.container_filter.strip()]
+    if names:
+        cmd += ["--names", *names]
     return cmd
 
 
-def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, src, version: str, procs: set) -> dict:
-    """解包一个 .blk，把导出的图片挪进素材库并写库。"""
-    lib = settings.library_path
-    staging = lib / "staging" / str(src["id"])
-    shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir(parents=True, exist_ok=True)
-    blk = data_dir / src["location"] / src["key"]
-    cmd = build_cli_command(settings, blk, staging)
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+def selected_categories(settings: Settings) -> frozenset[str]:
+    return category.ALL & frozenset(settings.image_categories) or category.ALL
+
+
+def done_categories(src) -> frozenset[str]:
+    """这个 .blk 已经导出过哪些种类。"""
+    return category.ALL if src["categories"] is None else frozenset(src["categories"].split(","))
+
+
+def _list_images(staging: Path) -> list[tuple[str, Path]]:
+    found = []
+    for root, _dirs, names in os.walk(staging):
+        for n in names:
+            p = Path(root) / n
+            if p.suffix.lower() in IMAGE_EXTS:
+                found.append((p.relative_to(staging).as_posix(), p))
+    return found
+
+
+def _run_cli(settings: Settings, cmd: list[str], staging: Path, procs: set) -> str | None:
+    """运行一次 AnimeStudio，失败时返回错误信息。"""
+    before = len(_list_images(staging))
     proc = subprocess.Popen(
         cmd,
         cwd=str(settings.animestudio_path.parent),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL,
-        creationflags=creationflags,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     procs.add(proc)
     try:
@@ -173,45 +193,78 @@ def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, sr
     finally:
         procs.discard(proc)
     text = (out or b"").decode("utf-8", "replace")
+    if len(_list_images(staging)) > before:
+        return None
+    if "Unhandled exception" in text or "Exception:" in text or proc.returncode not in (0, None):
+        return "\n".join(text.strip().splitlines()[-8:]) or f"退出码 {proc.returncode}"
+    return None
+
+
+def _export_block(settings: Settings, blk: Path, staging: Path, want: frozenset[str], procs: set, job: Job) -> tuple[str | None, set[str]]:
+    """把 .blk 里需要的图片导出到 staging，返回（错误信息，Sprite 原名）。"""
+    types = settings.image_types
+    if want == category.ALL or "Texture2D" not in types:
+        return _run_cli(settings, build_cli_command(settings, blk, staging), staging, procs), set()
+    # 只要部分种类：先导出 Sprite 得知哪些是普通图片，再只导出需要的贴图
+    sprites: set[str] = set()
+    if "Sprite" in types:
+        error = _run_cli(settings, build_cli_command(settings, blk, staging, ["Sprite"]), staging, procs)
+        if error or job.cancel_event.is_set():
+            return error, sprites
+        sprites = {category.stem(p.name) for _rel, p in _list_images(staging)}
+    names = category.texture_name_filters(want, sprites)
+    return _run_cli(settings, build_cli_command(settings, blk, staging, ["Texture2D"], names), staging, procs), sprites
+
+
+def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, src, version: str, procs: set) -> dict:
+    """解包一个 .blk，把导出的图片挪进素材库并写库。"""
+    lib = settings.library_path
+    staging = lib / "staging" / str(src["id"])
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True, exist_ok=True)
+    blk = data_dir / src["location"] / src["key"]
+    # 文件没变、只是多勾了种类时，只补缺的；否则按当前选择重新导出
+    selected, done = selected_categories(settings), done_categories(src)
+    unchanged = src["done_fingerprint"] is not None and src["done_fingerprint"] == src["fingerprint"]
+    want = (selected - done if unchanged else selected) or selected
+    done = done | want if unchanged else want
+
+    error, sprites = _export_block(settings, blk, staging, want, procs, job)
     if job.cancel_event.is_set():
         shutil.rmtree(staging, ignore_errors=True)
         return {"cancelled": True}
-
-    produced: list[tuple[str, Path]] = []
-    for root, _dirs, names in os.walk(staging):
-        for n in names:
-            p = Path(root) / n
-            if p.suffix.lower() in IMAGE_EXTS:
-                produced.append((p.relative_to(staging).as_posix(), p))
-
-    crashed = ("Unhandled exception" in text or "Exception:" in text) and not produced
-    if crashed or (proc.returncode not in (0, None) and not produced):
-        tail = "\n".join(text.strip().splitlines()[-8:])
+    if error:
         with db.write() as c:
-            c.execute("UPDATE sources SET status='error', error=?, updated_at=? WHERE id=?", (tail[-2000:], now(), src["id"]))
+            c.execute("UPDATE sources SET status='error', error=?, updated_at=? WHERE id=?", (error[-2000:], now(), src["id"]))
         shutil.rmtree(staging, ignore_errors=True)
-        return {"error": tail}
+        return {"error": error}
 
     assets_dir = lib / "assets"
     blk_stem = PurePosixPath(src["key"]).stem
     counts = {"added": 0, "updated": 0, "same": 0}
     uids = []
     rows = []
-    for rel, p in produced:
+    produced = []
+    for rel, p in _list_images(staging):
         parts = rel.split("/")
         folder = "/".join(parts[:-1])
         if len(parts) == 2 and parts[0] in settings.image_types:
             folder = f"{NO_CONTAINER}/{parts[0]}/{blk_stem}"  # 没有容器路径的素材，按来源分开避免重名
-        name = parts[-1]
+        produced.append((folder, parts[-1], p))
+    sprites |= category.sprite_names((folder, name) for folder, name, _p in produced)
+    for folder, name, p in produced:
+        cat = category.classify(folder, name, sprites)
+        if cat not in want:
+            continue
         dest_rel = f"{folder}/{name}" if folder else name
         dest = assets_dir / dest_rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(p), str(dest))
         w, h = _image_size(dest)
-        rows.append((dest_rel, folder, name, dest.stat().st_size, w, h))
+        rows.append((dest_rel, folder, name, dest.stat().st_size, w, h, cat))
 
     with db.write() as c:
-        for dest_rel, folder, name, size, w, h in rows:
+        for dest_rel, folder, name, size, w, h, cat in rows:
             uid = f"image:{dest_rel}"
             uids.append(uid)
             res = upsert_asset(
@@ -227,22 +280,24 @@ def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, sr
                     "size": size,
                     "width": w,
                     "height": h,
+                    "category": cat,
                 },
                 version,
                 ("size", "width", "height"),
             )
             counts[res] += 1
-        # 这个文件以前产出过、这次没有的素材 → 标记为已移除
-        old = c.execute("SELECT id, uid FROM assets WHERE source_id=? AND removed=0", (src["id"],)).fetchall()
+        # 这个文件以前产出过、这次没有的素材 → 标记为已移除（这次没导出的种类不算）
+        old = c.execute("SELECT id, uid, category FROM assets WHERE source_id=? AND removed=0", (src["id"],)).fetchall()
         keep = set(uids)
-        gone = [r["id"] for r in old if r["uid"] not in keep]
+        gone = [r["id"] for r in old if r["uid"] not in keep and r["category"] in want]
         for i in range(0, len(gone), 500):
             chunk = gone[i:i + 500]
             c.execute(f"UPDATE assets SET removed=1 WHERE id IN ({','.join('?' * len(chunk))})", chunk)
         counts["removed"] = len(gone)
         c.execute(
-            "UPDATE sources SET status='done', done_fingerprint=fingerprint, error=NULL, asset_count=?, updated_at=? WHERE id=?",
-            (len(rows), now(), src["id"]),
+            "UPDATE sources SET status='done', done_fingerprint=fingerprint, error=NULL, categories=?,"
+            " asset_count=(SELECT COUNT(*) FROM assets WHERE source_id=? AND removed=0), updated_at=? WHERE id=?",
+            (None if done == category.ALL else ",".join(sorted(done)), src["id"], now(), src["id"]),
         )
     shutil.rmtree(staging, ignore_errors=True)
     return counts
@@ -254,6 +309,11 @@ def run_images(job: Job, settings: Settings, db: Database, data_dir: Path, versi
         raise RuntimeError(f"找不到 AnimeStudio CLI：{cli}，请在设置里配置或一键下载")
     if settings.container_filter.strip():
         re.compile(settings.container_filter.strip())
+    selected = selected_categories(settings)
+    with db.write() as c:  # 多勾了种类：以前没导出过这些种类的文件要补上
+        for r in c.execute("SELECT id, categories FROM sources WHERE kind='blk' AND status='done' AND categories IS NOT NULL").fetchall():
+            if not selected <= done_categories(r):
+                c.execute("UPDATE sources SET status='pending' WHERE id=?", (r["id"],))
     statuses = ("pending", "error") if retry_errors else ("pending",)
     todo = db.query(
         f"SELECT * FROM sources WHERE kind='blk' AND status IN ({','.join('?' * len(statuses))}) ORDER BY key",
@@ -298,8 +358,11 @@ def run_images(job: Job, settings: Settings, db: Database, data_dir: Path, versi
                     stats["updated"] += res["updated"]
                     stats["removed"] += res.get("removed", 0)
             job.step(src["key"], error="error" in res)
-    job.check()
-    stats["removed"] += mark_orphans_removed(db, "image")
+    try:
+        job.check()
+        stats["removed"] += mark_orphans_removed(db, "image", selected)
+    finally:  # 中途取消时，已经解出来的图片也要归类
+        category.regroup(db)
     shutil.rmtree(settings.library_path / "staging", ignore_errors=True)
 
 
@@ -381,6 +444,7 @@ def run_audio(job: Job, settings: Settings, db: Database, data_dir: Path, versio
             )
         job.step(src["key"])
     stats["removed"] += mark_orphans_removed(db, "audio")
+    voices.update(db)
 
 
 # ---------------------------------------------------------------- 视频
@@ -434,6 +498,7 @@ def run_video(job: Job, settings: Settings, db: Database, data_dir: Path, versio
             )
         job.step(src["key"])
     stats["removed"] += mark_orphans_removed(db, "video")
+    videos.update(db)
 
 
 # ---------------------------------------------------------------- 入口
@@ -473,13 +538,16 @@ def run_unpack(job: Job, settings: Settings, kinds: list[str], retry_errors: boo
             run_audio(job, settings, db, data_dir, version, retry_errors)
         if "image" in kinds:
             run_images(job, settings, db, data_dir, version, retry_errors)
+        if "model" in kinds:
+            models.run(job, settings, data_dir)
+            category.regroup(db)  # 模型的贴图可能有变化
         status = "cancelled" if job.cancel_event.is_set() else "done"
     except Exception:
         status = "cancelled" if job.cancel_event.is_set() else "error"
         raise
     finally:
         totals = {"added": 0, "updated": 0, "removed": 0, "errors": 0}
-        for k in ("image", "audio", "video"):
+        for k in ("image", "audio", "video", "model"):
             for f in totals:
                 totals[f] += job.stats.get(k, {}).get(f, 0)
         with db.write() as c:

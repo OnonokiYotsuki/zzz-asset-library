@@ -1,17 +1,21 @@
 """HTTP 接口 + 前端静态页面。"""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, gamefs, media, tools, unpack
+from . import __version__, frames, gamefs, media, models, tools, unpack, videos, voices
 from . import settings as settings_mod
+from .category import CATEGORIES, TOPIC_ORDER
 from .db import get_db
 from .jobs import jobs
+from .roles import ROLES
 
 app = FastAPI(title="ZZZ 素材库", version=__version__)
 KIND_SOURCE = {"image": "blk", "audio": "pck", "video": "usm"}
@@ -78,7 +82,8 @@ def install_tools(data: dict = Body(...)):
     want = data.get("tools", [])
     ids = [t for t in want if t in tools.TOOLS]
     hoyo = "hoyo_usm" in want
-    if not ids and not hoyo:
+    names = "voices" in want
+    if not ids and not hoyo and not names:
         raise HTTPException(400, "没有选择工具")
 
     def run(j):
@@ -86,12 +91,30 @@ def install_tools(data: dict = Body(...)):
             tools.install(j, ids)
         if hoyo:
             tools.install_hoyo_usm(j)
+        if names:
+            voices.install(j, DB())
 
     try:
         job = jobs.start("tools", "安装工具", run)
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
     return job.to_dict()
+
+
+@app.get("/api/cache")
+def get_cache():
+    return media.cache_usage(S())
+
+
+@app.post("/api/cache/clear")
+def clear_cache(data: dict = Body(...)):
+    keys = [k for k in media.CACHES if k in data.get("keys", [])]
+    if not keys:
+        raise HTTPException(400, "没有选择要清理的缓存")
+    if jobs.busy():
+        raise HTTPException(409, "任务运行中，请等它结束再清理")
+    media.clear_cache(S(), keys)
+    return media.cache_usage(S())
 
 
 # ------------------------------------------------------------------ 任务
@@ -103,16 +126,24 @@ def get_job():
 
 @app.post("/api/job/unpack")
 def start_unpack(data: dict = Body(default={})):
-    kinds = [k for k in data.get("kinds", ["image", "audio", "video"]) if k in KIND_SOURCE]
+    kinds = [k for k in data.get("kinds", ["image", "audio", "video"]) if k in KIND_SOURCE or k == "model"]
     if not kinds:
         raise HTTPException(400, "请至少选择一种素材")
     s = S()
+    if "image" in kinds and "categories" in data:
+        cats = [k for k in CATEGORIES if k in data["categories"]]
+        if not cats:
+            raise HTTPException(400, "请至少选择一种图片")
+        if not jobs.busy():
+            s = settings_mod.save({"image_categories": cats})
     retry = bool(data.get("retry_errors", True))
     if data.get("force") and not jobs.busy():
+        if "model" in kinds:
+            media.clear_cache(s, ["models"])
         with DB().write() as c:
-            for k in kinds:
+            for k in KIND_SOURCE.keys() & set(kinds):
                 c.execute(
-                    "UPDATE sources SET status='pending' WHERE kind=? AND status<>'removed'", (KIND_SOURCE[k],)
+                    "UPDATE sources SET status='pending', done_fingerprint=NULL WHERE kind=? AND status<>'removed'", (KIND_SOURCE[k],)
                 )
     try:
         job = jobs.start("unpack", "解包", lambda j: unpack.run_unpack(j, s, kinds, retry))
@@ -157,7 +188,7 @@ def _tags_for(db, ids: list[int]) -> dict[int, list[dict]]:
 
 ASSET_FIELDS = (
     "id, kind, name, folder, ext, file, wem_id, bank_id, lang, size, width, height,"
-    " first_version, updated_version, removed, favorite, note, source_id, duration"
+    " first_version, updated_version, removed, favorite, note, source_id, duration, category, topic, group_id, frames, role, title, speaker, text"
 )
 
 
@@ -170,17 +201,31 @@ def _asset_dict(row) -> dict:
     a = dict(row)
     a["wem_id"] = _unsigned(a["wem_id"])
     a["bank_id"] = _unsigned(a["bank_id"])
+    a["speaker"] = voices.ROLE_NAMES.get(a["role"]) or a["speaker"]
+    # 手动改过格子的序列帧，前端用它让缩略图的缓存失效
+    saved = json.loads(a["frames"] or "{}")
+    a["frames"] = "_".join(map(str, saved["grid"])) if saved.get("manual") else ""
     return a
 
 
-def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed):
+def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category="", topic="", merge=False, role=""):
     where, params = ["kind=?"], [kind]
     where.append("removed=1" if removed else "removed=0")
+    if category:
+        where.append("category=?")
+        params.append(category)
+    if topic:
+        where.append("(topic=? OR topic LIKE ?)")
+        params += [topic, topic + "/%"]
+    if role:
+        where.append("role=?")
+        params.append(role)
     if q:
         for word in q.split():
             like = f"%{word}%"
-            where.append("(name LIKE ? OR folder LIKE ? OR note LIKE ?)")
-            params += [like, like, like]
+            cols = ["name", "folder", "note", "title"] + (["text"] if kind == "audio" else [])
+            where.append("(" + " OR ".join(f"{c} LIKE ?" for c in cols) + ")")
+            params += [like] * len(cols)
     if folder:
         where.append("(folder=? OR folder LIKE ?)")
         params += [folder, folder.rstrip("/") + "/%"]
@@ -195,7 +240,16 @@ def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed):
     if updated_in:
         where.append("updated_version=? AND first_version<>?")
         params += [updated_in, updated_in]
-    return " AND ".join(where), params
+    cond = " AND ".join(where)
+    if merge and kind == "image" and not (q or folder or tag or fav or new_in or updated_in):
+        cond += " AND (group_id IS NULL OR group_id=id)"  # 同一组的种类和小类都一样，只看代表图就行
+    elif merge and kind == "image":
+        # 同一组只留一张：优先代表图；代表图不符合条件时，留符合条件里最大的
+        cond = (
+            "id IN (SELECT id FROM (SELECT id, MAX(COALESCE(group_id=id, 1)*1e12 + COALESCE(width*height, 0))"
+            f" FROM assets WHERE {cond} GROUP BY COALESCE(group_id, id)))"
+        )
+    return cond, params
 
 
 SORTS = {
@@ -207,11 +261,15 @@ SORTS = {
 }
 
 
-def _order(kind: str, sort: str) -> str:
-    order = SORTS.get(sort, SORTS["folder"])
-    if kind == "audio":
-        order = order.replace("name COLLATE NOCASE", "wem_id")
-    return order
+def _order(kind: str, sort: str, topic: str = "", role: str = "") -> str:
+    if kind == "audio" and sort in ("folder", "name"):
+        # 有名字的按名字排；去掉说话人，同一段对话才会按先后顺序排在一起
+        return f"{'folder, ' if sort == 'folder' and not topic else ''}title IS NULL, replace(title, '_' || speaker || '_', '_') COLLATE NOCASE, wem_id"
+    if role and not topic and sort == "folder":
+        # 一个角色的图：先立绘、头像，再其他界面图，最后是贴图
+        return "category<>'ui', topic<>'role/全身立绘', topic NOT LIKE 'role/%', category, topic, name COLLATE NOCASE, id"
+    # 同一段剧情的图散在很多目录里，按名字排才是剧情顺序
+    return SORTS["name"] if topic and sort == "folder" else SORTS.get(sort, SORTS["folder"])
 
 
 @app.get("/api/assets")
@@ -224,21 +282,39 @@ def list_assets(
     new_in: str = "",
     updated_in: str = "",
     removed: bool = False,
+    category: str = "",
+    topic: str = "",
+    role: str = "",
+    merge: bool = False,
     sort: str = "folder",
     offset: int = 0,
     limit: int = Query(100, le=500),
 ):
     db = DB()
-    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed)
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge, role)
     total = db.one(f"SELECT COUNT(*) n FROM assets WHERE {where}", params)["n"]
     rows = db.query(
-        f"SELECT {ASSET_FIELDS} FROM assets WHERE {where} ORDER BY {_order(kind, sort)} LIMIT ? OFFSET ?",
+        f"SELECT {ASSET_FIELDS} FROM assets WHERE {where} ORDER BY {_order(kind, sort, topic, role)} LIMIT ? OFFSET ?",
         (*params, limit, offset),
     )
+    s = S()
     items = [_asset_dict(r) for r in rows]
     tags = _tags_for(db, [i["id"] for i in items])
+    groups = [i["group_id"] for i in items if i["group_id"]] if merge else []
+    sizes = {
+        r["group_id"]: r["n"]
+        for r in db.query(
+            f"SELECT group_id, COUNT(DISTINCT name) n FROM assets WHERE group_id IN ({','.join('?' * len(groups))}) GROUP BY group_id",
+            groups,
+        )
+    }
     for i in items:
         i["tags"] = tags[i["id"]]
+        i["sizes"] = sizes.get(i["group_id"], 1)  # 有几种大小
+        model = models.owner(s.library_path, i) if merge else None
+        if model:
+            thumb = models.thumb_file(s, model)
+            i["model"] = {"name": model, "thumb": int(thumb.stat().st_mtime) if thumb.is_file() else 0}
     return {"total": total, "items": items}
 
 
@@ -252,20 +328,30 @@ def list_asset_ids(
     new_in: str = "",
     updated_in: str = "",
     removed: bool = False,
+    category: str = "",
+    topic: str = "",
+    role: str = "",
+    merge: bool = False,
 ):
     """当前筛选条件下的全部 id，用于“全选”。"""
-    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed)
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge, role)
     return [r["id"] for r in DB().query(f"SELECT id FROM assets WHERE {where} LIMIT 200000", params)]
 
 
 @app.get("/api/folders")
-def folders(kind: str = "image"):
-    rows = DB().query("SELECT folder, COUNT(*) n FROM assets WHERE kind=? AND removed=0 GROUP BY folder", (kind,))
+def folders(kind: str = "image", category: str = "", topic: str = "", role: str = ""):
+    where, params = _filters(kind, "", "", None, False, "", "", False, category, topic, role=role)
+    rows = DB().query(f"SELECT folder, COUNT(*) n FROM assets WHERE {where} GROUP BY folder", params)
     return [{"path": r["folder"], "count": r["n"]} for r in rows]
 
 
+def _topic_rank(topic: str) -> int:
+    """按规则里的顺序；“其他”不在规则里，排最后。"""
+    return TOPIC_ORDER.get(topic, TOPIC_ORDER.get(topic.split("/")[0], len(TOPIC_ORDER)))
+
+
 @app.get("/api/stats")
-def stats(kind: str = "image"):
+def stats(kind: str = "image", merge: bool = False, role: str = ""):
     db = DB()
     counts = {r["kind"]: r["n"] for r in db.query("SELECT kind, COUNT(*) n FROM assets WHERE removed=0 GROUP BY kind")}
     baseline = db.one("SELECT value FROM meta WHERE key='baseline_version'")
@@ -276,13 +362,57 @@ def stats(kind: str = "image"):
         )
     ]
     favs = db.one("SELECT COUNT(*) n FROM assets WHERE favorite=1 AND removed=0 AND kind=?", (kind,))["n"]
+    categories: dict = {}
+    topics: dict = {}
+    for r in db.query(
+        f"SELECT category, topic, {'SUM(COALESCE(group_id=id, 1))' if merge else 'COUNT(*)'} n"
+        f" FROM assets WHERE kind=? AND removed=0 AND category IS NOT NULL{' AND role=?' if role else ''}"
+        " GROUP BY category, topic",
+        (kind, role) if role else (kind,),
+    ):
+        categories[r["category"]] = categories.get(r["category"], 0) + r["n"]
+        if r["topic"]:
+            topics.setdefault(r["category"], {})[r["topic"]] = r["n"]
+
+    rules = {"video": videos.RULES, "audio": voices.RULES}.get(kind)
+
+    def rank(cat: str, topic: str):
+        return rules.rank(cat, topic) if rules else _topic_rank(topic)
+
+    topics = {cat: dict(sorted(t.items(), key=lambda x: rank(cat, x[0]))) for cat, t in topics.items()}
+    if rules:  # 视频和音频的种类直接按这个顺序显示
+        categories = dict(sorted(categories.items(), key=lambda x: rank(x[0], next(iter(topics[x[0]])))))
     return {
         "counts": counts,
+        "categories": categories,
+        "topics": topics,
         "favorites": favs,
         "baseline": baseline["value"] if baseline else None,
         "versions": versions,
         "library": str(S().library_path),
     }
+
+
+@app.get("/api/roles")
+def list_roles(kind: str = "image"):
+    """素材库里有图（或语音）的角色，附一张头像。"""
+    db = DB()
+    counts = {r["role"]: r["n"] for r in db.query(
+        "SELECT role, COUNT(*) n FROM assets WHERE role IS NOT NULL AND kind=? AND removed=0"
+        " AND (group_id IS NULL OR group_id=id) GROUP BY role", (kind,)
+    )}
+    icons = {r["name"]: {"id": r["id"], "size": r["size"]} for r in db.query(
+        "SELECT name, id, size FROM assets WHERE role IS NOT NULL AND kind='image' AND removed=0"
+        " AND (name LIKE 'IconRoleCircle%' OR name LIKE 'IconRoleGeneral%')"
+    )}
+    general = {"belle": "Bell", "wise": "Wise"}  # 主角没有圆形头像
+    return [
+        {
+            "id": r.id, "name": r.name, "codes": r.codes, "rank": r.rank, "element": r.element, "job": r.job, "n": counts[r.id],
+            "icon": icons.get(f"IconRoleCircle{r.icon:02}.png") or icons.get(f"IconRoleGeneral{general.get(r.id)}.png"),
+        }
+        for r in ROLES if r.id in counts
+    ]
 
 
 def _get_asset(asset_id: int):
@@ -299,8 +429,18 @@ def get_asset(asset_id: int):
     src = db.one("SELECT key, location, first_version, updated_version FROM sources WHERE id=?", (a["source_id"],))
     a["source"] = dict(src) if src else None
     a["tags"] = _tags_for(db, [asset_id])[asset_id]
-    a["export_name"] = media.export_name(a, a["kind"] == "video" and bool(S().hoyo_usm_command()))
+    a["versions"] = [
+        dict(r)
+        for r in db.query(
+            "SELECT MIN(id) id, name, folder, width, height, size FROM assets WHERE group_id=? AND removed=0"
+            " GROUP BY name, width, height, size"
+            " ORDER BY CASE WHEN category='model' THEN name END, CASE topic WHEN 'role/意象影画' THEN name END DESC, width*height DESC, id",
+            (a["group_id"],),
+        )
+    ]
+    a["export_name"] = media.export_name(a, ".mp4" if a["kind"] == "video" and S().hoyo_usm_command() else "")
     a["video_playable"] = bool(S().hoyo_usm_command())
+    a["model"] = models.owner(S().library_path, a)
     return a
 
 
@@ -355,7 +495,52 @@ def asset_thumb(asset_id: int):
     a = _get_asset(asset_id)
     if a["kind"] != "image":
         raise HTTPException(400, "不是图片")
-    return FileResponse(media.thumbnail(S(), a), headers={"Cache-Control": "max-age=86400"})
+    return FileResponse(media.thumbnail(S(), a), headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
+def _get_frames_asset(asset_id: int):
+    a = _get_asset(asset_id)
+    if a["category"] != "seq":
+        raise HTTPException(400, "不是序列帧")
+    return a
+
+
+@app.get("/api/assets/{asset_id}/play")
+def asset_play(asset_id: int):
+    """列表里播放的缩略动图。"""
+    path = media.animated_thumbnail(S(), DB(), _get_frames_asset(asset_id))
+    return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
+@app.get("/api/assets/{asset_id}/frames")
+def get_frames(asset_id: int):
+    grid = media.frame_grid(S(), DB(), _get_frames_asset(asset_id))
+    return {
+        "grid": grid and grid._asdict(),
+        "fps": frames.default_fps(grid) if grid else 24,
+        "ffmpeg": bool(media.find_ffmpeg(S())),
+    }
+
+
+@app.put("/api/assets/{asset_id}/frames")
+def put_frames(asset_id: int, data: dict = Body(...)):
+    """手动填写每帧的宽高和帧数；不填宽高就恢复自动识别。"""
+    a = _get_frames_asset(asset_id)
+    if data.get("w") and data.get("h"):
+        grid = frames.manual(a["width"], a["height"], float(data["w"]), float(data["h"]), int(data.get("count") or 0))
+        media.save_frame_grid(DB(), a, grid, manual=True)
+    else:
+        with DB().write() as c:
+            c.execute("UPDATE assets SET frames=NULL WHERE id=?", (asset_id,))
+    return get_frames(asset_id)
+
+
+@app.get("/api/assets/{asset_id}/video")
+def asset_frames_video(asset_id: int, fps: int = Query(24, ge=1, le=60), fmt: Literal["mp4", "webp"] = "mp4"):
+    """把序列帧下载成 mp4，或保留透明背景的 webp 动图。"""
+    a = _get_frames_asset(asset_id)
+    path = media.frames_video(S(), DB(), a, fps, fmt)
+    return FileResponse(path, filename=media.export_name(a, f".{fmt}").split("/")[-1])
 
 
 @app.get("/api/assets/{asset_id}/file")
@@ -372,8 +557,33 @@ def asset_file(asset_id: int, download: bool = False, raw: bool = False):
             path = media.video_playable(s, DB(), a)
     else:
         path = media.decode_audio(s, DB(), a)
-    name = media.export_name(a, path.suffix == ".mp4").split("/")[-1]
+    name = media.export_name(a, ".mp4" if path.suffix == ".mp4" else "").split("/")[-1]
     return FileResponse(path, filename=name if download else None, content_disposition_type="attachment" if download else "inline")
+
+
+@app.get("/api/assets/{asset_id}/models")
+def asset_models(asset_id: int):
+    """用到这张贴图的模型。"""
+    return models.describe(S(), DB(), _get_asset(asset_id))
+
+
+@app.get("/api/models/{model}/thumb")
+def model_thumb(model: str):
+    path = models.thumb_file(S(), model)
+    if not path.is_file():
+        raise HTTPException(404, "还没有封面")
+    return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
+@app.put("/api/models/{model}/thumb")
+def put_model_thumb(model: str, data: bytes = Body(..., media_type="image/png", max_length=5_000_000)):
+    models.save_thumb(S(), model, data)
+    return {"ok": True}
+
+
+@app.get("/api/models/{model}/{part}")
+def model_part(model: str, part: str):
+    return FileResponse(models.mesh_file(S(), model, part), media_type="text/plain")
 
 
 # ------------------------------------------------------------------ 标签
@@ -432,19 +642,40 @@ def _assets_by_ids(ids: list[int]):
     return out
 
 
+def _seq_format(data: dict) -> str:
+    seq = data.get("seq", "png")
+    if seq not in ("png", "mp4", "webp"):
+        raise HTTPException(400, "不支持的序列帧格式")
+    return seq
+
+
+def _with_textures(ids: list[int]) -> list[int]:
+    """列表里一张模型卡片代表它的全部贴图，一起导出（完全一样的只留一张）。"""
+    db, s = DB(), S()
+    out: dict = {}
+    for a in _assets_by_ids(ids):
+        out[a["id"]] = None
+        if a["group_id"] and models.owner(s.library_path, a):
+            rows = db.query("SELECT MIN(id) id FROM assets WHERE group_id=? AND removed=0 GROUP BY name, width, height, size", (a["group_id"],))
+            out.update((r["id"], None) for r in rows)
+    return list(out)
+
+
 @app.post("/api/export/folder")
 def export_folder(data: dict = Body(...)):
     ids = [int(i) for i in data.get("ids", [])]
     if not ids:
         raise HTTPException(400, "没有选择素材")
     s = S()
-    assets = _assets_by_ids(ids)
-    if len(assets) <= 50:
-        return media.export_to_folder(s, DB(), assets)
+    assets = _assets_by_ids(_with_textures(ids) if data.get("merge") else ids)
+    seq = _seq_format(data)
+    # 合成视频比复制文件慢得多，几个就放到后台
+    if len(assets) <= (50 if seq == "png" else 10):
+        return media.export_to_folder(s, DB(), assets, seq=seq)
 
     def run(job):
         job.set_phase(f"导出 {len(assets)} 个素材到 {s.export_path}", len(assets))
-        res = media.export_to_folder(s, DB(), assets, progress=lambda: (job.check(), job.step()))
+        res = media.export_to_folder(s, DB(), assets, progress=lambda: (job.check(), job.step()), seq=seq)
         job.stats["export"] = {"ok": res["ok"], "failed": len(res["failed"]), "target": res["target"]}
         job.info(f"导出完成：成功 {res['ok']}，失败 {len(res['failed'])}")
 
@@ -460,9 +691,11 @@ def export_zip(data: dict = Body(...)):
     ids = [int(i) for i in data.get("ids", [])]
     if not ids:
         raise HTTPException(400, "没有选择素材")
+    if data.get("merge"):
+        ids = _with_textures(ids)
     if len(ids) > 5000:
         raise HTTPException(400, "一次最多打包 5000 个，请用“导出到文件夹”")
-    path, res = media.export_zip(S(), DB(), _assets_by_ids(ids))
+    path, res = media.export_zip(S(), DB(), _assets_by_ids(ids), seq=_seq_format(data))
     if res["ok"] == 0:
         raise HTTPException(422, "全部导出失败：" + (res["failed"][0]["error"] if res["failed"] else ""))
     return FileResponse(path, filename="zzz_assets.zip", headers={"X-Export-Failed": str(len(res["failed"]))})
@@ -506,7 +739,7 @@ if WEB_DIST.is_dir():
         f = WEB_DIST / path
         if path and f.is_file() and WEB_DIST in f.resolve().parents:
             return FileResponse(f)
-        return FileResponse(WEB_DIST / "index.html")
+        return FileResponse(WEB_DIST / "index.html", headers={"Cache-Control": "no-cache"})
 else:
 
     @app.get("/", include_in_schema=False)
