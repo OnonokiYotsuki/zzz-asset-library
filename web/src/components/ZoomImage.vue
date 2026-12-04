@@ -85,8 +85,8 @@ onUnmounted(() => observer.disconnect())
 .zoomed { cursor: grab; }
 .zoomed .plate { cursor: inherit; }
 .zoomed:active { cursor: grabbing; }
-/* 深色透明图垫浅色，不然在黑底上看不见 */
-.plate[data-tone=light] { border-radius: 14px; background: #dcdcdc; }
+/* 几乎全黑的透明图垫浅色，不然在黑底上看不见 */
+.plate[data-black] { border-radius: 14px; background: #dcdcdc; }
 img { display: block; width: 100%; height: 100%; }
 .pct { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 7px 14px; border-radius: 16px; background: #fff; color: #111; font: 16px/1 var(--num); }
 .pct:hover { background: var(--lime); }

@@ -71,6 +71,7 @@ function tone(img) {
       sum += al
     }
     img.parentElement.dataset.tone = clear < 12 ? 'full' : light / (sum || 1) > 150 ? 'dark' : 'light'
+    img.parentElement.toggleAttribute('data-black', clear >= 12 && light / (sum || 1) < 30)
   } catch {}
 }
 export const vTone = {
