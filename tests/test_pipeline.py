@@ -493,6 +493,27 @@ def test_unpack_selected_topics(env, monkeypatch):
     assert run(["model/道具"], force=True) == ["Btn_Ok.png", "Device_B_D.png", "IconRole01.png", "Monster_A_D.png"]
     assert not {"ui/misc", "ui/role", "model/敌人"} & set(c.get("/api/stats").json()["missing"])  # 没选但以前解过
 
+    # 删掉没选的：文件没了，收藏的留下，标签还在，再选上能恢复
+    rows = {a["name"]: a for a in c.get("/api/assets", params={"kind": "image"}).json()["items"]}
+    file = tmp / "lib" / "assets" / "_无容器/Texture2D/1/Monster_A_D.png"
+    assert file.is_file()
+    c.patch(f"/api/assets/{rows['Btn_Ok.png']['id']}", json={"favorite": True})
+    c.patch(f"/api/assets/{rows['Monster_A_D.png']['id']}", json={"note": "记一下"})
+    drop = ["ui/misc", "ui/role", "model/敌人"]
+    assert c.post("/api/job/clean", json={"drop": drop, "keep": drop}).status_code == 400
+    assert c.post("/api/job/clean", json={"drop": drop, "keep": ["model/道具"]}).status_code == 200
+    while c.get("/api/job").json()["status"] == "running":
+        time.sleep(0.05)
+    assert c.get("/api/job").json()["status"] == "done", c.get("/api/job").json()["log"]
+    assert not file.exists()
+    assert c.get("/api/settings").json()["image_categories"] == ["model/道具"]
+    assert sorted(a["name"] for a in c.get("/api/assets", params={"kind": "image"}).json()["items"]) == ["Btn_Ok.png", "Device_B_D.png"]
+    assert not any(t["free"] for t in c.get("/api/image-types").json()["ui"])
+    assert run(["model/道具"]) == ["Btn_Ok.png", "Device_B_D.png"]  # 不会自己跑回来
+    assert run(["ui", "model"]) == ["Btn_Ok.png", "Device_B_D.png", "IconRole01.png", "Monster_A_D.png"]
+    assert file.is_file()
+    assert c.get(f"/api/assets/{rows['Monster_A_D.png']['id']}").json()["note"] == "记一下"
+
     # 一个种类的小类全选上，就记成整个种类
     types = c.get("/api/image-types").json()
     assert {t["id"] for t in types["model"] if t["size"]} == {"model/敌人", "model/道具"}

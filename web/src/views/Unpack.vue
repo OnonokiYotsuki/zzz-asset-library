@@ -53,6 +53,16 @@
             </template>
           </div>
           <p v-if="fine && sizeOf(Object.values(types).flat())" class="dim">数字是已经解出来的大小。</p>
+          <div v-if="unused.size" class="unused">
+            <span>没选的图片还占着 <b>{{ formatSize(unused.size) }}</b></span>
+            <n-popconfirm :disabled="running || !picked.length" @positive-click="clean">
+              <template #trigger><button class="btn lime" :disabled="running || !picked.length">删掉，腾出空间</button></template>
+              <div class="ask">
+                要删掉没选的 {{ unused.ids.length }} 类图片吗？收藏的图片会留下。以后想要，选上再解包一次就能恢复，标签和备注也还在。
+                <template v-if="unused.ids.some((u) => u.startsWith('model/'))"><br />其中有 3D 贴图，删掉后对应的 3D 模型会没有颜色。</template>
+              </div>
+            </n-popconfirm>
+          </div>
         </template>
         <p class="dim">
           {{ hasDone ? '只处理新增或变化过的文件。没选的不会导出，已经解出来的会保留。' : '第一次要处理约 1 万个文件，需要较长时间。中途关掉也没关系，下次会接着做。' }}
@@ -126,6 +136,12 @@ function sizeOf(list) {
   const size = list.reduce((n, t) => n + t.size, 0)
   return size ? formatSize(size) : ''
 }
+// 已经解出来、现在没选的
+const unused = computed(() => {
+  const list = Object.values(types.value).flat().filter((t) => t.free && !picked.value.includes(t.id))
+  return { ids: list.map((t) => t.id), size: list.reduce((n, t) => n + t.free, 0) }
+})
+const clean = () => work(() => api.post('/api/job/clean', { drop: unused.value.ids, keep: picked.value }))
 async function loadTypes() {
   const [s, t] = await Promise.all([
     api.get('/api/settings'),
@@ -175,7 +191,7 @@ onMounted(() => {
   work(loadTypes)
   timer = setInterval(() => { if (running.value) loadSummary() }, 5000)
 })
-const off = inject('onJobFinished')(() => { loadSummary(); loadCounts() })
+const off = inject('onJobFinished')(() => { loadSummary(); loadCounts(); work(loadTypes) })
 onUnmounted(() => { clearInterval(timer); off() })
 </script>
 
@@ -220,6 +236,10 @@ h3 button { font-size: 13px; font-weight: 700; text-decoration: underline; }
 .cats div button:hover { background: #dcdcdc; }
 .cats div [aria-pressed=true] { background: var(--lime); color: #111; }
 .cats div [aria-pressed=true]:hover { background: #c6e600; }
+.unused { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-top: 14px; padding: 12px 14px 12px 20px; border-radius: 18px; background: #111; color: #fff; font-weight: 800; }
+.unused b { margin-left: 4px; font: 24px/1 var(--num); color: var(--lime); }
+.unused button:disabled { opacity: .4; }
+.ask { max-width: 320px; }
 .card > .dim { margin-top: 16px; }
 
 details details { padding: 4px 0; }

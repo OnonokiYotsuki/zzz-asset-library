@@ -104,17 +104,23 @@ def install_tools(data: dict = Body(...)):
 @app.get("/api/usage")
 def get_usage():
     """各类内容占多大。图片存在素材库里，音频和视频在游戏文件里。"""
-    rows = DB().query("SELECT kind, category, COUNT(*) files, SUM(size) size FROM assets GROUP BY kind, category ORDER BY size DESC")
+    rows = DB().query("SELECT kind, category, COUNT(*) files, SUM(size) size FROM assets WHERE removed<2 GROUP BY kind, category ORDER BY size DESC")
     return [dict(r) for r in rows]
 
 
 @app.get("/api/image-types")
 def image_types():
-    """解包时能选的图片种类和小类，以及已经解出来的各占多大。"""
-    size = dict.fromkeys(category.ALL, 0)
-    for r in DB().query("SELECT name, category, SUM(size) size FROM assets WHERE kind='image' AND removed=0 GROUP BY category, name"):
-        size[category.unit_of(r["name"], r["category"])] += r["size"]
-    return {cat: [{"id": u, "size": size[u]} for u in units] for cat, units in category.UNITS.items()}
+    """解包时能选的图片种类和小类，以及已经解出来的各占多大、清理能腾出多少。"""
+    out = {cat: [{"id": u, "size": 0, "free": 0} for u in units] for cat, units in category.UNITS.items()}
+    by_id = {t["id"]: t for types in out.values() for t in types}
+    for r in DB().query(
+        f"SELECT name, category, SUM(size) size, SUM(CASE WHEN {unpack.CLEANABLE} THEN size ELSE 0 END) free"
+        " FROM assets WHERE kind='image' AND removed=0 GROUP BY category, name"
+    ):
+        t = by_id[category.unit_of(r["name"], r["category"])]
+        t["size"] += r["size"]
+        t["free"] += r["free"]
+    return out
 
 
 @app.get("/api/cache")
@@ -138,6 +144,22 @@ def clear_cache(data: dict = Body(...)):
 @app.get("/api/job")
 def get_job():
     return jobs.current.to_dict() if jobs.current else None
+
+
+@app.post("/api/job/clean")
+def start_clean(data: dict = Body(...)):
+    """删掉 drop 里的图片，以后只解包 keep 里的。"""
+    drop = category.expand(data.get("drop", []))
+    keep = category.expand(data.get("keep", [])) - drop
+    if not drop or not keep:
+        raise HTTPException(400, "至少要留下一种图片")
+    if jobs.busy():
+        raise HTTPException(409, "已有任务在运行")
+    s = settings_mod.save({"image_categories": category.shorten(keep)})
+    try:
+        return jobs.start("unpack", "清理", lambda j: unpack.run_clean(j, s, drop)).to_dict()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
 
 
 @app.post("/api/job/unpack")

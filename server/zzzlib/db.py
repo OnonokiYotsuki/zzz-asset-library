@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS assets (
     height INTEGER,
     first_version TEXT,
     updated_version TEXT,
-    removed INTEGER NOT NULL DEFAULT 0,
+    removed INTEGER NOT NULL DEFAULT 0, -- 1：游戏里已经没有了；2：用户清理掉了，可以再解包
     favorite INTEGER NOT NULL DEFAULT 0,
     note TEXT NOT NULL DEFAULT '',
     created_at TEXT DEFAULT (datetime('now')),

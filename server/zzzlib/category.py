@@ -302,7 +302,7 @@ def regroup(db) -> None:
             changes.append((*new, r["id"]))
     with db.write() as c:
         c.execute(
-            "UPDATE assets SET topic=NULL, role=NULL, group_id=NULL WHERE kind='image' AND removed=1"
+            "UPDATE assets SET topic=NULL, role=NULL, group_id=NULL WHERE kind='image' AND removed<>0"
             " AND (topic IS NOT NULL OR group_id IS NOT NULL)"
         )
         c.executemany("UPDATE assets SET topic=?, role=?, title=?, group_id=? WHERE id=?", changes)

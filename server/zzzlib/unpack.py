@@ -114,10 +114,12 @@ def upsert_asset(c, uid: str, values: dict, version: str, changed_fields: tuple[
     is_changed = any(row[k] != values.get(k) for k in changed_fields if k in values)
     sets = dict(values)
     sets["removed"] = 0
-    if is_changed or row["removed"]:
+    if is_changed or row["removed"] == 1:
         sets["updated_version"] = version
     assignments = ",".join(f"{k}=?" for k in sets) + ",updated_at=datetime('now')"
     c.execute(f"UPDATE assets SET {assignments} WHERE id=?", (*sets.values(), row["id"]))
+    if row["removed"] == 2:
+        return "added"
     return "updated" if is_changed else "same"
 
 
@@ -363,6 +365,44 @@ def run_images(job: Job, settings: Settings, db: Database, data_dir: Path, versi
     finally:  # 中途取消时，已经解出来的图片也要归类
         category.regroup(db)
     shutil.rmtree(settings.library_path / "staging", ignore_errors=True)
+
+
+# 能清理的图片：游戏里还有（可以再解包），也没收藏
+CLEANABLE = "removed=0 AND favorite=0 AND source_id IN (SELECT id FROM sources WHERE status<>'removed')"
+
+
+def run_clean(job: Job, settings: Settings, drop: frozenset[str]):
+    """删掉这些小类的图片文件。标签和备注留在库里，再解包时恢复。"""
+    db = get_db(settings.library_path)
+    rows = db.query(f"SELECT id, name, category, file, size FROM assets WHERE kind='image' AND {CLEANABLE}")
+    rows = [r for r in rows if category.unit_of(r["name"], r["category"]) in drop]
+    job.set_phase(f"删除 {len(rows)} 张图片", len(rows))
+    with db.write() as c:  # 先记下这些要重新导出，中途停掉也不会漏
+        sources = c.execute("SELECT id, categories FROM sources WHERE kind='blk'").fetchall()
+        c.executemany(
+            "UPDATE sources SET categories=? WHERE id=?",
+            [(",".join(category.shorten(done_categories(s) - drop)), s["id"]) for s in sources],
+        )
+    freed = 0
+    try:
+        for i in range(0, len(rows), 1000):
+            job.check()
+            gone = []
+            for r in rows[i:i + 1000]:
+                try:
+                    (settings.library_path / "assets" / r["file"]).unlink(missing_ok=True)
+                except OSError as e:  # 文件正被占用，留着下次再删
+                    job.info(f"没删掉 {r['file']}：{e}")
+                    job.step(error=True)
+                    continue
+                gone.append((r["id"],))
+                freed += r["size"] or 0
+                job.step()
+            with db.write() as c:
+                c.executemany("UPDATE assets SET removed=2, updated_at=datetime('now') WHERE id=?", gone)
+    finally:
+        category.regroup(db)
+        job.set_phase(f"腾出了 {freed / 2**30:.1f} GB")
 
 
 # ---------------------------------------------------------------- 音频
