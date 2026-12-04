@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__, gamefs, media, tools, unpack
 from . import settings as settings_mod
+from .category import CATEGORIES
 from .db import get_db
 from .jobs import jobs
 
@@ -107,12 +108,18 @@ def start_unpack(data: dict = Body(default={})):
     if not kinds:
         raise HTTPException(400, "请至少选择一种素材")
     s = S()
+    if "image" in kinds and "categories" in data:
+        cats = [k for k in CATEGORIES if k in data["categories"]]
+        if not cats:
+            raise HTTPException(400, "请至少选择一种图片")
+        if not jobs.busy():
+            s = settings_mod.save({"image_categories": cats})
     retry = bool(data.get("retry_errors", True))
     if data.get("force") and not jobs.busy():
         with DB().write() as c:
             for k in kinds:
                 c.execute(
-                    "UPDATE sources SET status='pending' WHERE kind=? AND status<>'removed'", (KIND_SOURCE[k],)
+                    "UPDATE sources SET status='pending', done_fingerprint=NULL WHERE kind=? AND status<>'removed'", (KIND_SOURCE[k],)
                 )
     try:
         job = jobs.start("unpack", "解包", lambda j: unpack.run_unpack(j, s, kinds, retry))
@@ -157,7 +164,7 @@ def _tags_for(db, ids: list[int]) -> dict[int, list[dict]]:
 
 ASSET_FIELDS = (
     "id, kind, name, folder, ext, file, wem_id, bank_id, lang, size, width, height,"
-    " first_version, updated_version, removed, favorite, note, source_id, duration"
+    " first_version, updated_version, removed, favorite, note, source_id, duration, category"
 )
 
 
@@ -173,9 +180,12 @@ def _asset_dict(row) -> dict:
     return a
 
 
-def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed):
+def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category=""):
     where, params = ["kind=?"], [kind]
     where.append("removed=1" if removed else "removed=0")
+    if category:
+        where.append("category=?")
+        params.append(category)
     if q:
         for word in q.split():
             like = f"%{word}%"
@@ -224,12 +234,13 @@ def list_assets(
     new_in: str = "",
     updated_in: str = "",
     removed: bool = False,
+    category: str = "",
     sort: str = "folder",
     offset: int = 0,
     limit: int = Query(100, le=500),
 ):
     db = DB()
-    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed)
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category)
     total = db.one(f"SELECT COUNT(*) n FROM assets WHERE {where}", params)["n"]
     rows = db.query(
         f"SELECT {ASSET_FIELDS} FROM assets WHERE {where} ORDER BY {_order(kind, sort)} LIMIT ? OFFSET ?",
@@ -252,15 +263,17 @@ def list_asset_ids(
     new_in: str = "",
     updated_in: str = "",
     removed: bool = False,
+    category: str = "",
 ):
     """当前筛选条件下的全部 id，用于“全选”。"""
-    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed)
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category)
     return [r["id"] for r in DB().query(f"SELECT id FROM assets WHERE {where} LIMIT 200000", params)]
 
 
 @app.get("/api/folders")
-def folders(kind: str = "image"):
-    rows = DB().query("SELECT folder, COUNT(*) n FROM assets WHERE kind=? AND removed=0 GROUP BY folder", (kind,))
+def folders(kind: str = "image", category: str = ""):
+    where, params = _filters(kind, "", "", None, False, "", "", False, category)
+    rows = DB().query(f"SELECT folder, COUNT(*) n FROM assets WHERE {where} GROUP BY folder", params)
     return [{"path": r["folder"], "count": r["n"]} for r in rows]
 
 
@@ -276,8 +289,13 @@ def stats(kind: str = "image"):
         )
     ]
     favs = db.one("SELECT COUNT(*) n FROM assets WHERE favorite=1 AND removed=0 AND kind=?", (kind,))["n"]
+    categories = {
+        r["category"]: r["n"]
+        for r in db.query("SELECT category, COUNT(*) n FROM assets WHERE kind='image' AND removed=0 GROUP BY category")
+    }
     return {
         "counts": counts,
+        "categories": categories,
         "favorites": favs,
         "baseline": baseline["value"] if baseline else None,
         "versions": versions,

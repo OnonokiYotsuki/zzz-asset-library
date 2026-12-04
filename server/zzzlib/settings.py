@@ -11,6 +11,8 @@ import threading
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
+from .category import CATEGORIES
+
 APP_ROOT = Path(os.environ.get("ZZZLIB_ROOT", Path(__file__).resolve().parents[2]))
 DATA_DIR = APP_ROOT / "data"
 SETTINGS_FILE = DATA_DIR / "settings.json"
@@ -29,6 +31,7 @@ class Settings:
     container_filter: str = ""  # 可选：只解包容器路径匹配这个正则的图片，如 NapResources/UI
     version_label: str = ""  # 留空则自动读取游戏 config.ini 中的版本号
     image_types: list[str] = field(default_factory=lambda: ["Texture2D", "Sprite"])
+    image_categories: list[str] = field(default_factory=lambda: list(CATEGORIES))  # 解包哪些种类的图片，见 category.py
 
     def resolve(self, value: str) -> Path:
         p = Path(os.path.expandvars(os.path.expanduser(value))) if value else Path()

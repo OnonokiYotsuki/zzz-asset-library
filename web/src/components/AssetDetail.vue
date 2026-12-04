@@ -58,6 +58,7 @@
       <n-descriptions :column="1" label-placement="left" size="small" bordered class="desc">
         <n-descriptions-item label="名称"><span class="mono">{{ a.name }}</span></n-descriptions-item>
         <n-descriptions-item label="目录"><span class="mono brk">{{ a.folder || '（根目录）' }}</span></n-descriptions-item>
+        <n-descriptions-item v-if="a.kind === 'image'" label="种类">{{ categoryLabel }}</n-descriptions-item>
         <n-descriptions-item v-if="a.kind !== 'audio'" label="尺寸">{{ a.width }} × {{ a.height }}</n-descriptions-item>
         <n-descriptions-item v-if="a.kind === 'video'" label="时长">{{ formatDuration(a.duration) }}</n-descriptions-item>
         <n-descriptions-item v-if="a.kind === 'audio'" label="Wwise ID"><span class="mono">{{ a.name }}</span></n-descriptions-item>
@@ -79,7 +80,7 @@ import { computed, ref, watch } from 'vue'
 import {
   NButton, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NSelect, NTag, useMessage,
 } from 'naive-ui'
-import { api, formatDuration, formatSize } from '../api'
+import { api, formatDuration, formatSize, IMAGE_CATEGORIES } from '../api'
 
 const props = defineProps({ id: Number, tags: Array, playingId: Number })
 const emit = defineEmits(['update:id', 'changed', 'tags-changed', 'play'])
@@ -99,6 +100,7 @@ async function onVideoError() {
     videoError.value = e.message
   }
 }
+const categoryLabel = computed(() => IMAGE_CATEGORIES.find((c) => c.value === a.value?.category)?.label || '-')
 const tagOptions = computed(() => (props.tags || []).map((t) => ({ label: t.name, value: t.name })))
 
 watch(() => props.id, async (id) => {

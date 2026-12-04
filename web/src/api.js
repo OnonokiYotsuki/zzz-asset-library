@@ -69,3 +69,15 @@ export async function downloadZip(ids) {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000)
   return failed
 }
+
+// 图片种类，和后端 category.py 对应
+export const IMAGE_CATEGORIES = [
+  { value: 'ui', label: '普通图片', hint: '图标、立绘、界面、背景' },
+  { value: 'seq', label: '序列帧', hint: '动画的每一帧拼在一张图上' },
+  { value: 'model', label: '3D 贴图', hint: '角色、场景模型的颜色、法线、材质' },
+  { value: 'fx', label: '特效', hint: '烟雾、遮罩、噪声' },
+  { value: 'map', label: '地图', hint: '关卡小地图' },
+  { value: 'atlas', label: '图集', hint: '很多小图或动画部件拼在一起' },
+  { value: 'light', label: '光照和环境', hint: '光照贴图、高度图' },
+  { value: 'other', label: '其他', hint: '色带、无名小图和认不出的' },
+]

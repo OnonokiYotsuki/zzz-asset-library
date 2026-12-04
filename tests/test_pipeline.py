@@ -282,3 +282,101 @@ def test_hoyo_usm_keys(env, monkeypatch):
     assert (Path(tools.hoyo_keys_args(cmd)[1]) / "nap_keys.json").is_file()
     # 用户自备的 hoyo-usm 用它自己的密钥库
     assert tools.hoyo_keys_args([str(tmp / "other/hoyo-usm.exe")]) == []
+
+
+def test_category_rules():
+    from zzzlib.category import classify
+
+    sprites = {"Forging_B"}
+    cases = {
+        "Forging_B.png": "ui",  # 名字像 3D 贴图，但有同名 Sprite
+        "NPC_Female_Size01_Clothes_507_002_D.png": "model",
+        "M_30_HLOD_M.png": "model",
+        "Zenkov_Collection_066_BagBig.png": "seq",
+        "EventIcon_Jane_Start.png": "seq",
+        "Eff_Smoke_083.png": "fx",
+        "Lightmap-3_comp_light.png": "light",
+        "sactx-256x256-DXT5-ArcadePage_Packer-1009f34d.png": "atlas",
+        "Map3D_Stage_Suburbs_1_1_3.png": "map",
+        "Texture2D#8835.png": "other",
+    }
+    assert {n: classify("_无容器/Texture2D/1", n, sprites) for n in cases} == cases
+    assert classify("_无容器/Sprite/1", "Eff_Glow_Img.png", set()) == "ui"
+
+
+def test_unpack_selected_categories(env, monkeypatch):
+    """只解包部分种类；以后多勾了自动补上；没勾的已有图片保留。"""
+    tmp, settings = env
+    blk = "Sprite/Coin_D.png|8|8\nTexture2D/Coin_D.png|10|10\nTexture2D/Wall_D.png|16|16\nTexture2D/Eff_Fire.png|4|4"
+    game = make_game(tmp, {"1.blk": blk, "2.blk": "Texture2D/Roof_N.png|16|16"})
+    settings.save({"game_dir": str(game), "library_dir": str(tmp / "lib"), "animestudio_cli": tool_path(tmp, "fake_animestudio.py")})
+    from fastapi.testclient import TestClient
+    from zzzlib import unpack
+    from zzzlib.app import app
+    from zzzlib.db import get_db
+
+    # .cmd 包装不能传正则里的 ^ 和 |，这里直接用 Python 启动假工具
+    calls = []
+    build = unpack.build_cli_command
+
+    def build_py(*a, **k):
+        calls.append(build(*a, **k))
+        return [sys.executable, str(Path(__file__).with_name("fake_animestudio.py")), *calls[-1][1:]]
+
+    monkeypatch.setattr(unpack, "build_cli_command", build_py)
+    c = TestClient(app)
+
+    def run(cats, **extra):
+        calls.clear()
+        assert c.post("/api/job/unpack", json={"kinds": ["image"], "categories": cats, **extra}).status_code == 200
+        while c.get("/api/job").json()["status"] == "running":
+            time.sleep(0.05)
+        assert c.get("/api/job").json()["status"] == "done", c.get("/api/job").json()["log"]
+
+    def names(**params):
+        r = c.get("/api/assets", params={"kind": "image", **params}).json()
+        assert r["total"] == len(c.get("/api/assets/ids", params={"kind": "image", **params}).json())
+        return sorted(f"{a['folder'].split('/')[1]}/{a['name']}" for a in r["items"])
+
+    coins = ["Sprite/Coin_D.png", "Texture2D/Coin_D.png"]
+    assert c.post("/api/job/unpack", json={"kinds": ["image"], "categories": []}).status_code == 400
+    run(["ui"])
+    assert names() == coins
+    assert c.get("/api/settings").json()["image_categories"] == ["ui"]
+    run(["ui"])
+    assert calls == []  # 没有变化，不重做
+
+    # 多勾 3D 贴图：自动补上，原有的不动
+    run(["ui", "model"])
+    assert names() == [*coins, "Texture2D/Roof_N.png", "Texture2D/Wall_D.png"]
+    assert names(category="model") == ["Texture2D/Roof_N.png", "Texture2D/Wall_D.png"]
+    assert c.get("/api/stats").json()["categories"] == {"ui": 2, "model": 2}
+    assert sum(f["count"] for f in c.get("/api/folders", params={"category": "ui"}).json()) == 2
+
+    # 少勾后强制重做、游戏文件消失：没勾的种类都保留
+    run(["ui"], force=True)
+    assert len(names()) == 4
+    manifest = game / "games/ZenlessZoneZero Game/ZenlessZoneZero_Data/StreamingAssets/res_version"
+    original = manifest.read_text("utf-8")
+    files = [f for f in json.loads(original)["files"] if not f["remoteName"].endswith("1.blk")]
+    manifest.write_text(json.dumps({"files": files}), "utf-8")
+    (manifest.parent / "Blocks/1.blk").unlink()
+    run(["ui"])
+    assert names() == ["Texture2D/Roof_N.png", "Texture2D/Wall_D.png"]
+
+    # 全选：不按名字筛选；文件回来后恢复
+    (manifest.parent / "Blocks/1.blk").write_text(blk, "utf-8")
+    manifest.write_text(original, "utf-8")
+    run(["ui", "seq", "atlas", "map", "fx", "model", "light", "other"])
+    assert names() == [*coins, "Texture2D/Eff_Fire.png", "Texture2D/Roof_N.png", "Texture2D/Wall_D.png"]
+    assert not any("--names" in a for a in calls)
+
+    # 旧素材库没有种类：重新打开时自动补上
+    from zzzlib import db as db_mod
+
+    db = get_db(tmp / "lib")
+    with db.write() as w:
+        w.execute("UPDATE assets SET category=NULL")
+        w.execute("DELETE FROM meta WHERE key='category_rules'")
+    monkeypatch.setattr(db_mod, "_db", None)
+    assert c.get("/api/stats").json()["categories"] == {"ui": 2, "model": 2, "fx": 1}

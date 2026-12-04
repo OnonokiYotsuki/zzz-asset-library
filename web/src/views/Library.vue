@@ -15,9 +15,19 @@
       </div>
 
       <div class="section">
-        <div class="item" :class="{ on: isAll }" @click="resetFilters()">全部</div>
-        <div class="item" :class="{ on: fav }" @click="resetFilters(); fav = true">
+        <div class="item" :class="{ on: isAll }" @click="resetFilters(); category = ''">全部</div>
+        <div class="item" :class="{ on: fav }" @click="resetFilters(); category = ''; fav = true">
           ★ 收藏 <span class="dim">{{ stats.favorites || 0 }}</span>
+        </div>
+      </div>
+
+      <div class="section" v-if="kind === 'image'">
+        <div class="title">种类</div>
+        <div
+          v-for="c in IMAGE_CATEGORIES" :key="c.value" class="item" :title="c.hint"
+          :class="{ on: category === c.value }" @click="setCategory(c.value)"
+        >
+          {{ c.label }} <span class="dim">{{ stats.categories?.[c.value] || 0 }}</span>
         </div>
       </div>
 
@@ -44,7 +54,7 @@
         </div>
         <div
           v-for="t in tags" :key="t.id" class="item"
-          :class="{ on: tag === t.id }" @click="resetFilters(); tag = t.id"
+          :class="{ on: tag === t.id }" @click="resetFilters(); category = ''; tag = t.id"
         >
           <i class="dot" :style="{ background: t.color }"></i>{{ t.name }} <span class="dim">{{ t.n }}</span>
         </div>
@@ -53,7 +63,7 @@
 
       <div class="section tree">
         <div class="title">目录</div>
-        <FolderTree :kind="kind" :reload-key="reloadKey" v-model="folder" />
+        <FolderTree :kind="kind" :category="activeCategory" :reload-key="reloadKey" v-model="folder" />
       </div>
     </aside>
 
@@ -203,7 +213,7 @@
 <script setup>
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NButton, NCheckbox, NInput, NModal, NSelect, NSpace, NSpin, NTag, useMessage } from 'naive-ui'
-import { api, downloadZip, formatDuration, formatSize } from '../api'
+import { api, downloadZip, formatDuration, formatSize, IMAGE_CATEGORIES } from '../api'
 import FolderTree from '../components/FolderTree.vue'
 import AssetDetail from '../components/AssetDetail.vue'
 import TagManager from '../components/TagManager.vue'
@@ -212,6 +222,8 @@ const msg = useMessage()
 const PAGE = 120
 
 const kind = ref(localStorage.getItem('zzz.kind') || 'image')
+const category = ref(localStorage.getItem('zzz.category') ?? 'ui')
+const activeCategory = computed(() => (kind.value === 'image' ? category.value : ''))
 const qInput = ref('')
 const q = ref('')
 const folder = ref('')
@@ -251,7 +263,7 @@ const zipping = ref(false)
 const scroller = ref(null)
 const sentinel = ref(null)
 
-const isAll = computed(() => !fav.value && !tag.value && !newIn.value && !updatedIn.value)
+const isAll = computed(() => !activeCategory.value && !fav.value && !tag.value && !newIn.value && !updatedIn.value)
 const newVersions = computed(() => (stats.value.versions || []).filter((v) => v.version !== stats.value.baseline))
 const tagOptions = computed(() => tags.value.map((t) => ({ label: t.name, value: t.name })))
 
@@ -259,6 +271,7 @@ function filters() {
   return {
     kind: kind.value, q: q.value, folder: folder.value, tag: tag.value, fav: fav.value,
     new_in: newIn.value, updated_in: updatedIn.value, removed: showRemoved.value,
+    category: activeCategory.value,
   }
 }
 
@@ -272,6 +285,11 @@ function setKind(k) {
   localStorage.setItem('zzz.kind', k)
   folder.value = ''
   selected.value = new Set()
+}
+
+function setCategory(c) {
+  category.value = category.value === c ? '' : c
+  folder.value = ''
 }
 
 let loadToken = 0
@@ -316,7 +334,8 @@ async function loadTags() {
 
 let qTimer
 watch(qInput, (v) => { clearTimeout(qTimer); qTimer = setTimeout(() => (q.value = v.trim()), 300) })
-watch([kind, q, folder, tag, fav, newIn, updatedIn, showRemoved, sort], reload)
+watch([kind, category, q, folder, tag, fav, newIn, updatedIn, showRemoved, sort], reload)
+watch(category, (v) => localStorage.setItem('zzz.category', v))
 watch(kind, () => { loadStats(); loadTags() })
 
 // ---- 选择

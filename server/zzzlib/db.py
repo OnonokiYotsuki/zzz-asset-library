@@ -11,6 +11,8 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import category
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -91,7 +93,9 @@ CREATE TABLE IF NOT EXISTS runs (
 
 # 后加的列：老数据库打开时自动补上
 MIGRATIONS = [
-    ("duration", "REAL"),  # 视频时长（秒）
+    ("assets", "duration", "REAL"),  # 视频时长（秒）
+    ("assets", "category", "TEXT"),  # 图片种类，见 category.py
+    ("sources", "categories", "TEXT"),  # .blk 已导出过的图片种类（逗号分隔），空表示全部
 ]
 
 
@@ -103,10 +107,11 @@ class Database:
         self._write_lock = threading.RLock()
         with self.connect() as c:
             c.executescript(SCHEMA)
-            cols = {r["name"] for r in c.execute("PRAGMA table_info(assets)")}
-            for name, decl in MIGRATIONS:
-                if name not in cols:
-                    c.execute(f"ALTER TABLE assets ADD COLUMN {name} {decl}")
+            for table, name, decl in MIGRATIONS:
+                if name not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_assets_category ON assets(kind, removed, category)")
+        category.rebuild(self)
 
     def connect(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)

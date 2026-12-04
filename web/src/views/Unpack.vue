@@ -38,8 +38,19 @@
           <n-checkbox value="video" label="视频（只建索引，可导出原始 .usm）" />
         </n-checkbox-group>
       </n-space>
+      <div v-if="kinds.includes('image')" class="cats">
+        <div class="label">
+          解包哪些图片
+          <n-button text size="tiny" @click="categories = IMAGE_CATEGORIES.map((c) => c.value)">全选</n-button>
+          <n-button text size="tiny" @click="categories = ['ui']">只要普通图片</n-button>
+        </div>
+        <n-checkbox-group v-model:value="categories">
+          <n-checkbox v-for="c in IMAGE_CATEGORIES" :key="c.value" :value="c.value" :label="c.label" :title="c.hint" />
+        </n-checkbox-group>
+        <div class="dim small">没勾选的不会导出，已经解出来的会保留。以后多勾了种类，再解包一次会自动补上。</div>
+      </div>
       <n-space class="mt">
-        <n-button type="primary" :disabled="running || !kinds.length" @click="start()">
+        <n-button type="primary" :disabled="running || !kinds.length || (kinds.includes('image') && !categories.length)" @click="start()">
           {{ hasDone ? '检查更新并解包' : '开始解包' }}
         </n-button>
         <n-button v-if="running" type="error" ghost @click="cancel">停止</n-button>
@@ -117,13 +128,14 @@ import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 import {
   NAlert, NButton, NCard, NPopconfirm, NCheckbox, NCheckboxGroup, NCollapse, NCollapseItem, NProgress, NSpace, NTable, useMessage,
 } from 'naive-ui'
-import { api } from '../api'
+import { api, IMAGE_CATEGORIES } from '../api'
 
 const msg = useMessage()
 const job = inject('job')
 const check = ref(null)
 const summary = ref({})
 const kinds = ref(['image', 'audio', 'video'])
+const categories = ref(IMAGE_CATEGORIES.map((c) => c.value))
 const runStatus = { done: '完成', cancelled: '已停止', error: '出错', running: '进行中' }
 
 const running = computed(() => job.value?.status === 'running')
@@ -142,12 +154,15 @@ const eta = computed(() => {
 async function loadCheck() {
   try { check.value = await api.get('/api/settings/check') } catch (e) { msg.error(e.message) }
 }
+async function loadCategories() {
+  try { categories.value = (await api.get('/api/settings')).image_categories || categories.value } catch {}
+}
 async function loadSummary() {
   try { summary.value = await api.get('/api/sources/summary') } catch {}
 }
 async function start(force = false) {
   try {
-    await api.post('/api/job/unpack', { kinds: kinds.value, force: force === true })
+    await api.post('/api/job/unpack', { kinds: kinds.value, categories: categories.value, force: force === true })
   } catch (e) {
     msg.error(e.message)
   }
@@ -158,7 +173,7 @@ async function cancel() {
 
 let timer
 onMounted(() => {
-  loadCheck(); loadSummary()
+  loadCheck(); loadSummary(); loadCategories()
   timer = setInterval(() => { if (running.value) loadSummary() }, 5000)
 })
 const off = inject('onJobFinished')(() => loadSummary())
@@ -175,6 +190,9 @@ h2 { margin: 0 0 6px; }
 .ok { color: #63e2b7; }
 .bad { color: #e88080; }
 .mt { margin-top: 12px; }
+.cats { margin-top: 12px; padding: 10px 12px; background: var(--panel-2); border-radius: 8px; }
+.cats .label { display: flex; gap: 10px; margin-bottom: 6px; }
+.cats .small { margin-top: 6px; }
 .small { font-size: 12px; }
 .phase { margin-bottom: 8px; }
 .stats { margin-top: 10px; font-size: 13px; display: flex; gap: 24px; }
