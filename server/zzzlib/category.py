@@ -20,7 +20,7 @@ from .roles import role_of
 CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
-RULES_VERSION = "23"
+RULES_VERSION = "24"
 
 # 按顺序匹配，先命中先算。这些正则也会传给 AnimeStudio（.NET），只用两边通用的写法
 NAME_RULES = [
@@ -49,6 +49,7 @@ TOPIC_RULES = {cat: [(topic, re.compile(rx)) for topic, rx in rules] for cat, ru
         ("scene/白天", r"_Daytime$"),
         ("scene/傍晚", r"_Evening$"),
         ("scene/夜晚", r"_Night$"),
+        ("scene/地图图标", r"^Map\d+_Pic$"),
         ("scene/其他", r"^(?:Stage|Roscaelifer)_"),
         ("role/全身立绘", r"^IconRole(?:Twins_)?\d+(?!.*GaCha)"),
         ("role/半身像", r"^IconRoleSelect"),

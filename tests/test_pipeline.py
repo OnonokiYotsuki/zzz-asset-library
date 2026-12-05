@@ -1104,3 +1104,10 @@ def test_npc_bubbles():
 
     assert category.topic_of("IconNPCBubble14.png") == category.topic_of("IconNpcBubble_Inside01.png") == "bubble/NPC 气泡"
     assert category.topic_of("IconMissionBubble31.png") == "bubble/任务气泡"
+
+
+def test_map_pics():
+    from zzzlib import category
+
+    assert category.topic_of("Map14_Pic.png") == "scene/地图图标"
+    assert category.topic_of("Map14_Pic_Bg.png") == "misc"
