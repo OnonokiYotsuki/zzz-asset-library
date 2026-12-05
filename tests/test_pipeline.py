@@ -687,9 +687,9 @@ def test_frames(env, monkeypatch):
         d.rectangle((x, y, x + 127, y + 127), (40, 60, 90, 255))
         d.line((x, y + 127, x + 127, y), (200, 180, 40, 255), 9)
         d.ellipse((x + 20 + i * 2, y + 30, x + 60 + i * 2, y + 70), (250, 80, 60, 255))
-    assert frames.detect(sheet) == (128, 128, 4, 10)
+    assert frames.detect(sheet) == (128, 128, 4, 10, False)
     assert frames.detect(Image.new("RGBA", (256, 256), "red")) is None
-    assert frames.detect(Image.new("RGBA", (384, 192)), "loot_5_die_size_256_256_8f.png") == (96, 96, 4, 8)
+    assert frames.detect(Image.new("RGBA", (384, 192)), "loot_5_die_size_256_256_8f.png") == (96, 96, 4, 8, False)
     assert frames.detect(Image.new("RGBA", (512, 512)), "weapon_8_single_size_512_512_1f.png") is None
     # 转圈的画面隔 5 行最像，但每一行处都像，一行才是一帧
     dips = [frames.Dip(x, x, p) for x, p in ((128, 0.57), (256, 0.61), (384, 0.76), (511, 0.59), (640, 0.36))]
@@ -708,7 +708,7 @@ def test_frames(env, monkeypatch):
     sheet.save(next((tmp / "lib" / "assets").rglob("HIA_Seq_001.png")))
     url = f"/api/assets/{a['id']}"
     assert c.get(f"/api/assets/{wall['id']}/play").status_code == 400
-    assert c.get(url + "/frames").json()["grid"] == {"w": 128, "h": 128, "cols": 4, "count": 10}
+    assert c.get(url + "/frames").json()["grid"] == {"w": 128, "h": 128, "cols": 4, "count": 10, "flip": False}
 
     def play():
         r = c.get(url + "/play")
@@ -1004,3 +1004,21 @@ def test_spares():
         "Ann_Hair_01": head, "Ann_Hair_02": head, "Ann_Arm_1": [(1, 2), (0, 1), (0, 1)], "Ann_Arm_2": [(1, 2), (0, 1), (0.2, 1.2)],
     }
     assert models.find_spares("Monster_Ann", boxes) == {"Monster_AnnGrey", "Monster_AnnGrey_Badge", "Ann_Hair_02"}
+
+
+def test_atlas_named_frames_bottom_up():
+    """名字写了 _500x800_atlas_16384x8192_N 的图：缩小过、从左下角往上排、最上一行被切掉一截。"""
+    from PIL import Image
+    from zzzlib import frames
+
+    # 原图 16384 宽缩成 4096，每帧 600x830 → 150x207.5，一行 27 帧；12 帧排两行
+    im = Image.new("RGBA", (4096, 400))
+    for i in range(30):
+        x, y = (i % 27) * 150, 400 - (i // 27 + 1) * 207.5
+        im.paste((i * 8, 0, 0, 255), (round(x), max(0, round(y)), round(x) + 150, round(y + 207.5)))
+    grid = frames.detect(im, "116_100100022_600x830_atlas_16384x8192_30.png")
+    assert grid == (150, 207.5, 27, 30, True)
+    out = list(frames.split(im, grid))
+    assert len(out) == 30 and all(f.size == (150, 208) for f in out)
+    assert out[0].getpixel((75, 100))[0] == 0 and out[28].getpixel((75, 150))[0] == 28 * 8
+    assert out[28].getpixel((75, 5))[3] == 0  # 被切掉的上半截留空

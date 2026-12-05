@@ -58,7 +58,9 @@ function draw() {
   if (c.width !== w || c.height !== h) Object.assign(c, { width: w, height: h })
   const ctx = c.getContext('2d')
   ctx.clearRect(0, 0, w, h)
-  ctx.drawImage(img.value, (frame.value % g.cols) * g.w, Math.floor(frame.value / g.cols) * g.h, g.w, g.h, 0, 0, w, h)
+  const row = Math.floor(frame.value / g.cols) * g.h
+  // flip：从左下角往上排
+  ctx.drawImage(img.value, (frame.value % g.cols) * g.w, g.flip ? img.value.naturalHeight - row - g.h : row, g.w, g.h, 0, 0, w, h)
 }
 watch([grid, frame], draw, { flush: 'post' })
 watch([grid, fps], () => emit('info', grid.value && { fps: fps.value }), { immediate: true })
@@ -80,7 +82,7 @@ async function save(data) {
 function edit(change) {
   // 改了宽高就重新排满，帧数再另外改
   const { w, h } = { w: props.asset.width, h: props.asset.height, ...grid.value, ...change }
-  if (w && h) save({ w, h, count: change.count })
+  if (w && h) save({ w, h, count: change.count, flip: grid.value?.flip })
 }
 const reset = () => save({})
 

@@ -610,7 +610,7 @@ def put_frames(asset_id: int, data: dict = Body(...)):
     """手动填写每帧的宽高和帧数；不填宽高就恢复自动识别。"""
     a = _get_frames_asset(asset_id)
     if data.get("w") and data.get("h"):
-        grid = frames.manual(a["width"], a["height"], float(data["w"]), float(data["h"]), int(data.get("count") or 0))
+        grid = frames.manual(a["width"], a["height"], float(data["w"]), float(data["h"]), int(data.get("count") or 0), bool(data.get("flip")))
         media.save_frame_grid(DB(), a, grid, manual=True)
     else:
         with DB().write() as c:

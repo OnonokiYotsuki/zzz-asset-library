@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 from PIL import Image, ImageChops
 
-VERSION = 2  # 改了识别方法就加一，已经存下的结果会重新识别；api.js 的 cardUrl 也要改
+VERSION = 3  # 改了识别方法就加一，已经存下的结果会重新识别；api.js 的 cardUrl 也要改
 SIZE = 1024  # 在缩小的图上识别就够准了
 RATIOS = (188 / 256, 1)  # 游戏里最常见的格子高宽比
 BLANK = 5  # 和底色相差不到这么多（0–255）就算空白
@@ -22,6 +22,7 @@ class Grid(NamedTuple):
     h: float
     cols: int
     count: int
+    flip: bool = False  # 从左下角开始往上一行行排
 
 
 class Dip(NamedTuple):
@@ -100,9 +101,20 @@ def _from_name(name: str, width: int, height: int) -> Grid | None:
     return None
 
 
+def _from_atlas(name: str, width: int) -> Grid | None:
+    """活动小人的图写了每帧大小、原图大小和帧数，如 waiting_100100022_500x800_atlas_16384x8192_201。
+    从左下角开始一行行往上排，最上面一行没排满；图缩小过，最上面一行还可能被切掉一点。"""
+    m = re.search(r"_(\d+)x(\d+)_atlas_(\d+)x\d+_(\d+)(?:\.|$)", name)
+    if not m:
+        return None
+    fw, fh, aw, count = map(int, m.groups())
+    s = width / aw
+    return Grid(fw * s, fh * s, max(1, aw // fw), count, True)
+
+
 def detect(im: Image.Image, name: str = "") -> Grid | None:
     """认不出，或者只有一帧时返回 None。"""
-    grid = _from_name(name, im.width, im.height)
+    grid = _from_name(name, im.width, im.height) or _from_atlas(name, im.width)
     if grid:
         return grid if grid.count > 1 else None
     s = max(1, -(-max(im.size) // SIZE))
@@ -191,12 +203,12 @@ def is_seq(name: str, saved: str | None) -> bool:
     return bool(grid) and grid[3] >= SEQ_MIN_FRAMES and not _not_seq.search(name)
 
 
-def manual(width: int, height: int, w: float, h: float, count: int = 0) -> Grid:
-    """按手动填写的每帧宽高排格子，count 为 0 表示放满。"""
+def manual(width: int, height: int, w: float, h: float, count: int = 0, flip: bool = False) -> Grid:
+    """按手动填写的每帧宽高排格子，count 为 0 表示放满；flip 表示从左下角往上排。"""
     w, h = min(max(1, w), width), min(max(1, h), height)
     cols = max(1, int(width / w + 0.01))
     most = cols * max(1, int(height / h + 0.01))
-    return Grid(w, h, cols, min(count or most, most))
+    return Grid(w, h, cols, min(count or most, most), flip)
 
 
 def default_fps(grid: Grid) -> int:
@@ -209,5 +221,12 @@ def split(im: Image.Image, grid: Grid, size: tuple[int, int] | None = None, step
     im = im.convert("RGBA").convert("RGBa")  # 先转好，不然每切一帧都要转一次整张图
     for i in range(0, grid.count, step):
         x, y = (i % grid.cols) * grid.w, (i // grid.cols) * grid.h
-        box = (x, y, min(x + grid.w, im.width), min(y + grid.h, im.height))
+        if grid.flip:
+            y = im.height - y - grid.h
+        box = (x, max(0, y), min(x + grid.w, im.width), min(y + grid.h, im.height))
+        if y < 0:  # 被切掉的上半截留空
+            frame = Image.new("RGBa", (round(grid.w), round(grid.h)))
+            frame.paste(im.crop(tuple(map(round, box))), (0, round(-y)))
+            yield frame.resize(size, Image.Resampling.BILINEAR).convert("RGBA")
+            continue
         yield im.resize(size, Image.Resampling.BILINEAR, box).convert("RGBA")
