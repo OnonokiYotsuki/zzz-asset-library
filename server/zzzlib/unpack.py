@@ -82,10 +82,10 @@ def mark_orphans_removed(db: Database, kind: str, want: frozenset[str] = categor
     """来源文件已从游戏里消失的素材标记为已移除。没在解包的图片种类不动，因为不知道它们是否挪到了别的文件。"""
     with db.write() as c:
         rows = c.execute(
-            "SELECT id, name, category FROM assets WHERE kind=? AND removed=0 AND source_id IN (SELECT id FROM sources WHERE status='removed')",
+            "SELECT id, name, category, frames FROM assets WHERE kind=? AND removed=0 AND source_id IN (SELECT id FROM sources WHERE status='removed')",
             (kind,),
         ).fetchall()
-        gone = [(r["id"],) for r in rows if want == category.ALL or category.unit_of(r["name"], r["category"]) in want]
+        gone = [(r["id"],) for r in rows if want == category.ALL or category.unit_of(r["name"], r["category"], r["frames"]) in want]
         c.executemany("UPDATE assets SET removed=1, updated_at=datetime('now') WHERE id=?", gone)
         return len(gone)
 
@@ -254,7 +254,7 @@ def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, sr
             sniffed = frames.sniff(p, name)
             if frames.is_seq(name, sniffed):
                 cat = "seq"
-        if category.unit_of(name, cat) not in want:
+        if category.unit_of(name, cat, sniffed) not in want:
             continue
         dest_rel = f"{folder}/{name}" if folder else name
         dest = assets_dir / dest_rel
@@ -291,9 +291,9 @@ def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, sr
                     "UPDATE assets SET frames=? WHERE uid=? AND COALESCE(json_extract(frames, '$.manual'), 0)=0", (sniffed, uid)
                 )
         # 这个文件以前产出过、这次没有的素材 → 标记为已移除（这次没导出的种类不算）
-        old = c.execute("SELECT id, uid, name, category FROM assets WHERE source_id=? AND removed=0", (src["id"],)).fetchall()
+        old = c.execute("SELECT id, uid, name, category, frames FROM assets WHERE source_id=? AND removed=0", (src["id"],)).fetchall()
         keep = set(uids)
-        gone = [r["id"] for r in old if r["uid"] not in keep and category.unit_of(r["name"], r["category"]) in want]
+        gone = [r["id"] for r in old if r["uid"] not in keep and category.unit_of(r["name"], r["category"], r["frames"]) in want]
         for i in range(0, len(gone), 500):
             chunk = gone[i:i + 500]
             c.execute(f"UPDATE assets SET removed=1 WHERE id IN ({','.join('?' * len(chunk))})", chunk)
@@ -412,8 +412,8 @@ CLEANABLE = "removed=0 AND favorite=0 AND source_id IN (SELECT id FROM sources W
 def run_clean(job: Job, settings: Settings, drop: frozenset[str]):
     """删掉这些小类的图片文件。标签和备注留在库里，再解包时恢复。"""
     db = get_db(settings.library_path)
-    rows = db.query(f"SELECT id, name, category, file, size FROM assets WHERE kind='image' AND {CLEANABLE}")
-    rows = [r for r in rows if category.unit_of(r["name"], r["category"]) in drop]
+    rows = db.query(f"SELECT id, name, category, frames, file, size FROM assets WHERE kind='image' AND {CLEANABLE}")
+    rows = [r for r in rows if category.unit_of(r["name"], r["category"], r["frames"]) in drop]
     job.set_phase(f"删除 {len(rows)} 张图片", len(rows))
     with db.write() as c:  # 先记下这些要重新导出，中途停掉也不会漏
         sources = c.execute("SELECT id, categories FROM sources WHERE kind='blk'").fetchall()

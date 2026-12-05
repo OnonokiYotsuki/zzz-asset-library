@@ -1022,3 +1022,15 @@ def test_atlas_named_frames_bottom_up():
     assert len(out) == 30 and all(f.size == (150, 208) for f in out)
     assert out[0].getpixel((75, 100))[0] == 0 and out[28].getpixel((75, 150))[0] == 28 * 8
     assert out[28].getpixel((75, 5))[3] == 0  # 被切掉的上半截留空
+
+
+def test_tv_sized_sequences_go_to_hollow_tv():
+    """名字认不出的序列帧，每帧是空洞电视的画面大小（256x188，可能缩小过）就归到空洞电视。"""
+    from zzzlib import category, frames
+
+    tv = frames.record(1, frames.Grid(256, 188, 4, 16))
+    assert category.topic_of("Devilboo_Down.png", "seq", tv) == "空洞电视"
+    assert category.unit_of("Devilboo_Down.png", "seq", frames.record(1, frames.Grid(128, 94, 8, 30))) == "seq/空洞电视"
+    assert category.topic_of("Devilboo_Down.png", "seq", frames.record(1, frames.Grid(256, 256, 4, 16))) == "其他"
+    assert category.topic_of("Devilboo_Down.png", "seq") == "其他"
+    assert category.topic_of("Gacha_Foo.png", "seq", tv) == "抽卡"  # 名字认得出的按名字

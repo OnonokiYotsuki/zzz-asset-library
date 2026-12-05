@@ -114,10 +114,10 @@ def image_types():
     out = {cat: [{"id": u, "size": 0, "free": 0} for u in units] for cat, units in category.UNITS.items()}
     by_id = {t["id"]: t for types in out.values() for t in types}
     for r in DB().query(
-        f"SELECT name, category, SUM(size) size, SUM(CASE WHEN {unpack.CLEANABLE} THEN size ELSE 0 END) free"
+        f"SELECT name, category, MAX(frames) frames, SUM(size) size, SUM(CASE WHEN {unpack.CLEANABLE} THEN size ELSE 0 END) free"
         " FROM assets WHERE kind='image' AND removed=0 GROUP BY category, name"
     ):
-        t = by_id[category.unit_of(r["name"], r["category"])]
+        t = by_id[category.unit_of(r["name"], r["category"], r["frames"])]
         t["size"] += r["size"]
         t["free"] += r["free"]
     return out

@@ -20,7 +20,7 @@ from .roles import role_of
 CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
-RULES_VERSION = "15"
+RULES_VERSION = "16"
 
 # 按顺序匹配，先命中先算。这些正则也会传给 AnimeStudio（.NET），只用两边通用的写法
 NAME_RULES = [
@@ -191,7 +191,8 @@ def classify(folder: str, name: str, sprites: set[str]) -> str:
     return next((cat for cat, rx in _compiled if rx.search(s)), "other")
 
 
-def topic_of(name: str, cat: str = "ui") -> str:
+def topic_of(name: str, cat: str = "ui", saved_frames: str | None = None) -> str:
+    """saved_frames 是序列帧存下的格子记录：名字认不出的，每帧是电视画面大小就归到空洞电视。"""
     s = stem(name)
     for topic, rx in TOPIC_RULES.get(cat, ()):
         m = rx.search(s)
@@ -200,11 +201,13 @@ def topic_of(name: str, cat: str = "ui") -> str:
                 return topic
             # 同一段剧情的编号有时补零、有时不补
             return f"{topic}/{re.sub(r'(?<=Chapter)0+(?=[0-9])', '', m[1]).replace('Sliver', 'Silver')}"
+    if cat == "seq" and frames.is_tv(saved_frames):
+        return "空洞电视"
     return "misc" if cat == "ui" else "其他"
 
 
-def unit_of(name: str, cat: str) -> str:
-    return f"{cat}/{topic_of(name, cat).split('/')[0]}"
+def unit_of(name: str, cat: str, saved_frames: str | None = None) -> str:
+    return f"{cat}/{topic_of(name, cat, saved_frames).split('/')[0]}"
 
 
 def expand(chosen) -> frozenset[str]:
@@ -283,10 +286,11 @@ def regroup(db) -> None:
     from . import models  # 它也要用这里的函数，放在开头会互相等
 
     rows = db.query(
-        "SELECT id, name, folder, source_id, width, height, size, category, topic, role, title, group_id FROM assets"
+        "SELECT id, name, folder, source_id, width, height, size, category, topic, role, title, group_id, frames FROM assets"
         " WHERE kind='image' AND removed=0"
     )
     names = {r["id"]: r["name"] for r in rows}
+    saved = {r["id"]: r["frames"] for r in rows}
     cover = {}
     for groups in (
         find_copies(rows),
@@ -300,7 +304,7 @@ def regroup(db) -> None:
     for r in rows:
         group = cover.get(r["id"])
         name = names[group or r["id"]]
-        topic = in_models.get(r["id"]) or topic_of(name, r["category"])
+        topic = in_models.get(r["id"]) or topic_of(name, r["category"], saved[group or r["id"]])
         new = (topic, role_of(stem(name)), item_name(stem(name)), group)
         if new != (r["topic"], r["role"], r["title"], r["group_id"]):
             changes.append((*new, r["id"]))
@@ -317,6 +321,8 @@ def texture_name_filters(want: frozenset[str], sprites: set[str]) -> list[str] |
 
     只求不漏，多导出来的会在入库前按 classify 丢掉。
     """
+    if "seq/空洞电视" in want:  # 有些空洞电视的图名字认不出，要看了内容才知道
+        return None
     rules = []
     for cat, units in UNITS.items():
         if units[-1] not in want:  # 没选“其他”，直接用小类的规则

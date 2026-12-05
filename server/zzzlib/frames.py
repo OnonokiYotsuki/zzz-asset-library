@@ -14,6 +14,7 @@ from PIL import Image, ImageChops
 VERSION = 3  # 改了识别方法就加一，已经存下的结果会重新识别；api.js 的 cardUrl 也要改
 SIZE = 1024  # 在缩小的图上识别就够准了
 RATIOS = (188 / 256, 1)  # 游戏里最常见的格子高宽比
+TV = (256, 188)  # 空洞电视的画面
 BLANK = 5  # 和底色相差不到这么多（0–255）就算空白
 
 
@@ -137,7 +138,7 @@ def detect(im: Image.Image, name: str = "") -> Grid | None:
         max(8, round(w / 36)),  # 再小的多半是画面里的网点
     )
     first = _smallest(xs, 0.15)
-    tv_w, tv_h = 256 / s, 188 / s  # 空洞电视的画面
+    tv_w, tv_h = TV[0] / s, TV[1] / s
     is_tv = used < h and w >= tv_w * 2 and _fits(used, tv_h)
     found = first is not None and first.p <= (0.45 if is_tv else 0.85)
     if not found and not is_tv:
@@ -201,6 +202,15 @@ def is_seq(name: str, saved: str | None) -> bool:
     except ValueError:
         return False
     return bool(grid) and grid[3] >= SEQ_MIN_FRAMES and not _not_seq.search(name)
+
+
+def is_tv(saved: str | None) -> bool:
+    """按存下的格子记录，每帧是不是空洞电视的画面大小（可能整体缩小过）。"""
+    try:
+        grid = json.loads(saved or "{}").get("grid")
+    except ValueError:
+        return False
+    return bool(grid) and grid[0] <= TV[0] and abs(grid[1] * TV[0] - grid[0] * TV[1]) <= grid[0] * 2
 
 
 def manual(width: int, height: int, w: float, h: float, count: int = 0, flip: bool = False) -> Grid:
