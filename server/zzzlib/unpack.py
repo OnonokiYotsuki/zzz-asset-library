@@ -36,14 +36,8 @@ def lang_display(lang: str) -> str:
     return LANG_NAMES.get(lang.lower(), lang)
 
 
-def current_version(settings: Settings, data_dir: Path | None) -> str:
-    if settings.version_label.strip():
-        return settings.version_label.strip()
-    if data_dir:
-        v = gamefs.detect_version(data_dir)
-        if v:
-            return v
-    return dt.date.today().isoformat()
+def current_version(data_dir: Path | None) -> str:
+    return (gamefs.full_version(data_dir) if data_dir else "") or dt.date.today().isoformat()
 
 
 def now() -> str:
@@ -547,7 +541,7 @@ def run_unpack(job: Job, settings: Settings, kinds: list[str], retry_errors: boo
     if not data_dir:
         raise RuntimeError("找不到游戏数据目录，请在设置里检查游戏路径")
     db = get_db(settings.library_path)
-    version = current_version(settings, data_dir)
+    version = current_version(data_dir)
     job.info(f"游戏数据目录：{data_dir}，版本：{version}")
     with db.write() as c:
         if not c.execute("SELECT value FROM meta WHERE key='baseline_version'").fetchone():

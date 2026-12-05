@@ -55,7 +55,7 @@ def check_settings():
     s = S()
     data_dir = gamefs.find_data_dir(s.game_dir)
     game = {"ok": bool(data_dir), "message": str(data_dir) if data_dir else "没找到 ZenlessZoneZero_Data/StreamingAssets"}
-    version = unpack.current_version(s, data_dir)
+    version = unpack.current_version(data_dir)
     lib_ok, lib_msg = True, str(s.library_path)
     try:
         s.library_path.mkdir(parents=True, exist_ok=True)

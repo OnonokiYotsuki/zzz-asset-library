@@ -44,7 +44,6 @@
           <h2>解包选项</h2>
           <div class="cols">
             <label><b>同时处理的文件数</b><n-input-number v-model:value="form.workers" :min="1" :max="32" /><small>越大越快，也越占电脑</small></label>
-            <label><b>游戏版本</b><n-input v-model:value="form.version_label" :placeholder="check?.version || ''" /><small>留空就自动识别</small></label>
             <label><b>图片来源</b><n-select v-model:value="form.image_types" multiple :options="TYPES" /><small>Texture2D 是完整贴图，Sprite 是裁好的小图</small></label>
           </div>
           <label><b>只解包这些路径</b><n-input v-model:value="form.container_filter" placeholder="NapResources/UI" /><small>留空就是全部，支持正则。改了之后到解包页点“全部重新解包”生效。</small></label>

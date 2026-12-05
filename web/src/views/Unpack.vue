@@ -8,8 +8,8 @@
         <button class="btn go" @click="cancel">停止</button>
       </template>
       <template v-else>
-        <div class="count ver">{{ check?.version || summary.runs?.[0]?.version || '-' }}</div>
-        <p>当前游戏版本</p>
+        <div class="count ver">{{ version.main }}</div>
+        <p>当前游戏版本<template v-if="version.rev">，资源 {{ version.rev }}</template></p>
         <button class="btn go" :disabled="!ready" @click="start()">{{ hasDone ? '检查更新并解包' : '开始解包' }}</button>
         <n-popconfirm v-if="hasDone" @positive-click="start(true)">
           <template #trigger><button class="again" :disabled="!ready">全部重新解包</button></template>
@@ -153,6 +153,12 @@ async function loadTypes() {
   picked.value = on ? IMAGE_CATEGORIES.flatMap((c) => units(c.value).filter((u) => on.includes(c.value) || on.includes(u))) : all.value
 }
 
+// 3.4.0.21051953 → 大字 3.4.0，修订号另起一行
+const version = computed(() => {
+  const v = check.value?.version || summary.value.runs?.[0]?.version || '-'
+  const m = v.match(/^(\d+\.\d+\.\d+)\.(\d+)$/)
+  return m ? { main: m[1], rev: m[2] } : { main: v, rev: '' }
+})
 const running = computed(() => job.value?.status === 'running')
 const hasDone = computed(() => KINDS.some((k) => summary.value.counts?.[k.src]?.done))
 const ready = computed(() => kinds.value.length && (!kinds.value.includes('image') || picked.value.length))
