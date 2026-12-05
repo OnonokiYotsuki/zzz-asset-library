@@ -13,24 +13,24 @@ import re
 from collections import defaultdict
 from pathlib import PurePosixPath
 
+from . import frames
 from .items import item_name
 from .roles import role_of
 
 CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
-ALL = frozenset(CATEGORIES)
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
-RULES_VERSION = "13"
+RULES_VERSION = "25"
 
 # 按顺序匹配，先命中先算。这些正则也会传给 AnimeStudio（.NET），只用两边通用的写法
 NAME_RULES = [
     ("light", r"^(Lightmap|HeightMap|ReflectionProbe)|SpecularLut|skyoc|CloudMap"),
     ("atlas", r"^(sactx|UISpine)"),
     ("fx", r"^(Eff|VX|FX|VFX)_"),
-    ("seq", r"^(EventIcon|EvenIcon|EventState|EventEState|EventVideo|BigTV|TV_)|_[0-9]+f$"),
+    ("seq", r"^(EventIcon|EvenIcon|EventState|EventEState|EventVideo|BigTV|TV_)|_[0-9]+f$|_size_[0-9]+_[0-9]+_[0-9]+f(?:_|\s)"),
     ("map", r"^Map3D"),
     ("model", r"_HLOD_|_[DNMAHCB]$"),
-    ("seq", r"^(Seq|AbyssS2_Relic|VR_|HollowItem|SquareScreen|InterKnotPostSeq|Gen_|InLevel_|MainStreet_"
+    ("seq", r"^(Seq|(?:AbyssS2|Zenkov|Coop)_Relic_|VR_|HollowItem|SquareScreen|InterKnotPostSeq|Gen_|InLevel_|MainStreet_"
             r"|Bomberman|Railroad|ActivityHadalZone|NepsScreen|Zenkov_Collection_|(Ex)?(Small|Big)Boss[0-9]|Gacha_)|_Seq(_|$)|_(Idle|Loop|Start|End)$"),
     ("ui", r"^(Chapter|Icon|item_|GeneralPageBG|InterKnotPageBG|Mindscape|MainStoryBackground)"),
 ]
@@ -49,6 +49,7 @@ TOPIC_RULES = {cat: [(topic, re.compile(rx)) for topic, rx in rules] for cat, ru
         ("scene/白天", r"_Daytime$"),
         ("scene/傍晚", r"_Evening$"),
         ("scene/夜晚", r"_Night$"),
+        ("scene/地图图标", r"^Map\d+_Pic$"),
         ("scene/其他", r"^(?:Stage|Roscaelifer)_"),
         ("role/全身立绘", r"^IconRole(?:Twins_)?\d+(?!.*GaCha)"),
         ("role/半身像", r"^IconRoleSelect"),
@@ -64,10 +65,13 @@ TOPIC_RULES = {cat: [(topic, re.compile(rx)) for topic, rx in rules] for cat, ru
         ("role/NPC 半身像", r"^IconNPC\d"),
         ("role/NPC 头像", r"^IconNPCCircle"),
         ("role/证件照", r"^IDPhoto"),
+        ("role/阵营图标", r"^IconCamp|^SocialCircle_HeadIcon"),
         ("role/其他", r"^(?:IconRole|Role\d)"),
+        ("bubble/NPC 气泡", r"^IconN[Pp][Cc]Bubble"),
+        ("bubble/任务气泡", r"^IconMissionBubble"),
         ("bangboo/立绘", r"^BangbooGarageRole\d+$"),
-        ("bangboo/头像", r"^Bangboo(?:MicroWebBangbooCircle|Merch)"),
-        ("bangboo/照片", r"^BangbooMicroWebBangboo"),
+        ("bangboo/头像", r"^Bangboo(?:MicroWeb(?:Bangboo|Role)Circle|Merch)"),
+        ("bangboo/照片", r"^BangbooMicroWeb(?:Bangboo|Role\d)"),
         ("bangboo/抽卡图", r"^BangbooGarageRole"),
         ("bangboo/碎片", r"^IconBangbooPiece"),
         ("bangboo/换装部件", r"^RidubooPart"),
@@ -94,8 +98,9 @@ TOPIC_RULES = {cat: [(topic, re.compile(rx)) for topic, rx in rules] for cat, ru
     "seq": [
         ("空洞电视", r"^(?:EventIcon|EvenIcon|EventState|EventEState|EventVideo|BigTV|TV_|HollowItem|Railroad)"),
         ("藏品", r"^Zenkov_Collection"),
-        ("遗物", r"^AbyssS2_Relic"),
-        ("小游戏", r"_size_[0-9]+_[0-9]+_[0-9]+f$|^Bomberman"),
+        ("遗物", r"^(?:AbyssS2|Zenkov|Coop)_Relic_"),
+        ("小游戏", r"_size_[0-9]+_[0-9]+_[0-9]+f(?:_|\s|$)|^Bomberman"
+                   r"|^(?:BOSS_[0-9]+_(?:END|LOOP)|Avatar_[0-9]+_(?:idle|move)|Bullet_Common[0-9]+_Loop|Monster_(?:Boss|Common|Mob)[0-9]+_Loop)$"),
         ("首领", r"^(?:Ex)?(?:Small|Big)Boss"),
         ("抽卡", r"^Gacha_"),
         ("表情", r"^Mach[0-9]|_(?:Pose|Facial)_|emoji"),
@@ -161,9 +166,14 @@ MODEL_TOPICS = {"Avatar": "角色模型", "Monster": "敌人模型", "Bangboo": 
 _last = ("场景远景", "动画数据")
 _topics = [t for rules in TOPIC_RULES.values() for t, _ in rules if t not in _last]
 TOPIC_ORDER = {topic: i for i, topic in enumerate(dict.fromkeys([*MODEL_TOPICS.values(), "角色", *_topics, *_last]))}
+# 解包时能单独选的小类：种类 → ["ui/story", …]，只分到第一层
+UNITS = {cat: [f"{cat}/{t}" for t in dict.fromkeys([*(t.split("/")[0] for t, _ in TOPIC_RULES[cat]), "misc" if cat == "ui" else "其他"])]
+         for cat in CATEGORIES}
+ALL = frozenset(u for units in UNITS.values() for u in units)
 SHARED_TOPICS = {"role", "collect", "weapon"}  # 这些名字很独特，不同来源文件里同名的也是同一张图
-_size_word = re.compile(r"_?([Bb]ig|[Ss]mall)(?=\d*(_\d+)?$|_[SABC]$)")
+_size_word = re.compile(r"_?([Bb]ig|[Ss]mall?)(?=\d*(_\d+)?$|_[SABC]$)")
 _mindscape = re.compile(r"^(Mindscape_\d{4})_(?:\w+_)?\d$")  # 同一角色的三张意象影画，有的还带背景图
+_weapon_gacha = re.compile(r"^(Weapon_.+)_GaCha$")  # 抽卡界面用的音擎小图，和音擎图是同一张
 # 序列帧的版本：藏品的背包图、待机、无背景、展示动画，首领的 Big / Small，空洞电视的 Mini
 _seq_version = re.compile(r"(?<=^Zenkov_Collection_\d{3})(_0)?_(Bag|Idle|Pro).*$|_?(Big|Small|Mini)$")
 
@@ -186,7 +196,8 @@ def classify(folder: str, name: str, sprites: set[str]) -> str:
     return next((cat for cat, rx in _compiled if rx.search(s)), "other")
 
 
-def topic_of(name: str, cat: str = "ui") -> str:
+def topic_of(name: str, cat: str = "ui", saved_frames: str | None = None) -> str:
+    """saved_frames 是序列帧存下的格子记录：名字认不出的，每帧是电视画面大小就归到空洞电视。"""
     s = stem(name)
     for topic, rx in TOPIC_RULES.get(cat, ()):
         m = rx.search(s)
@@ -195,13 +206,30 @@ def topic_of(name: str, cat: str = "ui") -> str:
                 return topic
             # 同一段剧情的编号有时补零、有时不补
             return f"{topic}/{re.sub(r'(?<=Chapter)0+(?=[0-9])', '', m[1]).replace('Sliver', 'Silver')}"
+    if cat == "seq" and frames.is_tv(saved_frames):
+        return "空洞电视"
     return "misc" if cat == "ui" else "其他"
+
+
+def unit_of(name: str, cat: str, saved_frames: str | None = None) -> str:
+    return f"{cat}/{topic_of(name, cat, saved_frames).split('/')[0]}"
+
+
+def expand(chosen) -> frozenset[str]:
+    """chosen 里可以是整个种类（ui），也可以是小类（ui/story），都换成小类。"""
+    return frozenset(u for cat, units in UNITS.items() for u in units if cat in chosen or u in chosen)
+
+
+def shorten(chosen: frozenset[str]) -> list[str]:
+    """整个种类都选了就只写种类，以后规则里多了小类也算选上。"""
+    return [x for cat, units in UNITS.items() for x in ([cat] if chosen.issuperset(units) else [u for u in units if u in chosen])]
 
 
 def find_groups(rows) -> dict[int, list[int]]:
     """同一张图的不同版本：{代表图 id: [全部 id]}，rows 是普通图片。
 
-    三种情况：Sprite 和它的 Texture2D 原图；名字只差 Big / Small、长宽比也接近的图；同一角色的意象影画。
+    四种情况：Sprite 和它的 Texture2D 原图；名字只差 Big / Small、长宽比也接近的图；同一角色的意象影画；
+    音擎图和它抽卡用的 _GaCha 小图。
     """
     by_name: dict = defaultdict(list)
     for r in rows:
@@ -212,7 +240,8 @@ def find_groups(rows) -> dict[int, list[int]]:
         pair = len(same) == 2 and _sprite_folder.search(same[0]["folder"]) and not _sprite_folder.search(same[1]["folder"])
         if len(same) == 1 or pair:  # 其他重名的是不同的图
             shared = topic_of(name).split("/")[0] in SHARED_TOPICS
-            by_base[None if shared else source, _mindscape.sub(r"\1", _size_word.sub("", name))].append((same[0], same))
+            base = _weapon_gacha.sub(r"\1", _mindscape.sub(r"\1", _size_word.sub("", name)))
+            by_base[None if shared else source, base].append((same[0], same))
     out: dict = defaultdict(list)
     for images in by_base.values():
         mindscape = bool(_mindscape.match(stem(images[0][0]["name"])))
@@ -262,10 +291,11 @@ def regroup(db) -> None:
     from . import models  # 它也要用这里的函数，放在开头会互相等
 
     rows = db.query(
-        "SELECT id, name, folder, source_id, width, height, size, category, topic, role, title, group_id FROM assets"
+        "SELECT id, name, folder, source_id, width, height, size, category, topic, role, title, group_id, frames FROM assets"
         " WHERE kind='image' AND removed=0"
     )
     names = {r["id"]: r["name"] for r in rows}
+    saved = {r["id"]: r["frames"] for r in rows}
     cover = {}
     for groups in (
         find_copies(rows),
@@ -275,17 +305,25 @@ def regroup(db) -> None:
     ):
         cover.update((i, k) for k, ids in groups.items() for i in ids)
     in_models = models.topics(db.path.parent, (r for r in rows if r["category"] == "model"))
+    topics = {}
+    for r in rows:
+        group = cover.get(r["id"])
+        topics[r["id"]] = in_models.get(r["id"]) or topic_of(names[group or r["id"]], r["category"], saved[group or r["id"]])
+    # 小游戏的图常放在一个来源文件里，其中名字认不出的序列帧（BOSS_1_END 这种）也算小游戏
+    games = {r["source_id"] for r in rows if r["category"] == "seq" and topics[r["id"]] == "小游戏"}
     changes = []
     for r in rows:
         group = cover.get(r["id"])
         name = names[group or r["id"]]
-        topic = in_models.get(r["id"]) or topic_of(name, r["category"])
+        topic = topics[r["id"]]
+        if topic == "其他" and r["category"] == "seq" and r["source_id"] in games:
+            topic = "小游戏"
         new = (topic, role_of(stem(name)), item_name(stem(name)), group)
         if new != (r["topic"], r["role"], r["title"], r["group_id"]):
             changes.append((*new, r["id"]))
     with db.write() as c:
         c.execute(
-            "UPDATE assets SET topic=NULL, role=NULL, group_id=NULL WHERE kind='image' AND removed=1"
+            "UPDATE assets SET topic=NULL, role=NULL, group_id=NULL WHERE kind='image' AND removed<>0"
             " AND (topic IS NOT NULL OR group_id IS NOT NULL)"
         )
         c.executemany("UPDATE assets SET topic=?, role=?, title=?, group_id=? WHERE id=?", changes)
@@ -296,12 +334,19 @@ def texture_name_filters(want: frozenset[str], sprites: set[str]) -> list[str] |
 
     只求不漏，多导出来的会在入库前按 classify 丢掉。
     """
-    if "other" in want:
+    if "seq/空洞电视" in want:  # 有些空洞电视的图名字认不出，要看了内容才知道
         return None
-    rules = [rx for cat, rx in NAME_RULES if cat in want]
-    if "ui" in want and sprites:
-        # 文件名里的特殊字符可能被替换过，统一用 . 匹配
-        rules.append("^(" + "|".join(sorted(re.sub(r"\W|_", ".", s) for s in sprites)) + ")$")
+    rules = []
+    for cat, units in UNITS.items():
+        if units[-1] not in want:  # 没选“其他”，直接用小类的规则
+            rules += [rx.pattern for topic, rx in TOPIC_RULES[cat] if f"{cat}/{topic.split('/')[0]}" in want]
+        elif cat in ("other", "seq"):  # 名字认不出的序列帧也在“序列帧 / 其他”里，要看了内容才知道
+            return None
+        else:
+            rules += [rx for c, rx in NAME_RULES if c == cat]
+            if cat == "ui" and sprites:
+                # 文件名里的特殊字符可能被替换过，统一用 . 匹配
+                rules.append("^(" + "|".join(sorted(re.sub(r"\W|_", ".", s) for s in sprites)) + ")$")
     if sum(map(len, rules)) > 20000:  # Windows 命令行最长约 32000 字符
         return None
     return rules
@@ -313,13 +358,15 @@ def rebuild(db) -> None:
     if row and row["value"] == RULES_VERSION:
         return
     by_source: dict = {}
-    for r in db.query("SELECT id, name, folder, source_id, category FROM assets WHERE kind='image'"):
+    for r in db.query("SELECT id, name, folder, source_id, category, frames FROM assets WHERE kind='image'"):
         by_source.setdefault(r["source_id"], []).append(r)
     changes = []
     for rows in by_source.values():
         sprites = sprite_names((r["folder"], r["name"]) for r in rows)
         for r in rows:
             cat = classify(r["folder"], r["name"], sprites)
+            if cat == "other" and frames.is_seq(r["name"], r["frames"]):  # 解包时看内容认出的序列帧
+                cat = "seq"
             if cat != r["category"]:
                 changes.append((cat, r["id"]))
     with db.write() as c:

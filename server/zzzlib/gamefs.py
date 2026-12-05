@@ -91,6 +91,28 @@ def detect_version(data_dir: Path) -> str:
     return ""
 
 
+REVISIONS = ("res_revision", "data_revision", "audio_revision", "silence_revision")
+
+
+def detect_revision(data_dir: Path) -> str:
+    """资源修订号，每次热更新都会变。热更下载的在 Persistent，安装包自带的在 StreamingAssets，取最新的。"""
+    found = []
+    for root in ROOTS:
+        for name in REVISIONS:
+            try:
+                v = (data_dir / root / name).read_text("utf-8", "replace").strip()
+            except OSError:
+                continue
+            if v.isdigit():
+                found.append(int(v))
+    return str(max(found)) if found else ""
+
+
+def full_version(data_dir: Path) -> str:
+    """游戏版本加资源修订号，如 3.4.0.21051953。"""
+    return ".".join(v for v in (detect_version(data_dir), detect_revision(data_dir)) if v)
+
+
 def _load_manifest(data_dir: Path, kind: str) -> dict[str, dict] | None:
     for root, name in (("Persistent", MANIFESTS[kind][0]), ("StreamingAssets", MANIFESTS[kind][1])):
         p = data_dir / root / name

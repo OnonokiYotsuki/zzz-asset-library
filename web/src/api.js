@@ -16,6 +16,7 @@ async function request(method, url, body) {
     throw new Error(msg)
   }
   const ct = r.headers.get('content-type') || ''
+  if (ct.includes('html')) throw new Error('后端还是旧版本，重启后才能用') // 没有的接口会返回网页
   return ct.includes('json') ? r.json() : r
 }
 
@@ -41,7 +42,8 @@ export function formatSize(n) {
   if (n == null) return ''
   if (n < 1024) return n + ' B'
   if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB'
-  return (n / 1024 / 1024).toFixed(1) + ' MB'
+  if (n < 1024 ** 3) return (n / 1024 / 1024).toFixed(1) + ' MB'
+  return (n / 1024 ** 3).toFixed(1) + ' GB'
 }
 
 export function formatDuration(sec) {
@@ -100,6 +102,7 @@ export const IMAGE_TOPICS = [
   { value: 'dialog', label: '对话背景', hint: '按地点分开' },
   { value: 'scene', label: '场景', hint: '加载图、各时段的街区和关卡' },
   { value: 'role', label: '角色', hint: '立绘、头像、意象影画、NPC' },
+  { value: 'bubble', label: '气泡', hint: 'NPC 和任务头顶的标记' },
   { value: 'bangboo', label: '邦布' },
   { value: 'monster', label: '敌人' },
   { value: 'weapon', label: '音擎和驱动盘' },
@@ -113,6 +116,22 @@ export const IMAGE_TOPICS = [
 export const modelThumbs = reactive({})
 
 // 缩略图长期缓存，图片更新后大小会变，网址也跟着变
-export const thumbUrl = (a) => `/api/assets/${a.id}/thumb?v=${a.size}`
-// 列表里的序列帧直接播放；手动改过格子后 frames 会变。f2 对应 frames.py 的 VERSION，一起改，免得浏览器一直用旧动图
-export const cardUrl = (a) => (a.category === 'seq' ? `/api/assets/${a.id}/play?v=${a.size}_${a.frames}_f2` : thumbUrl(a))
+export const thumbUrl = (a) => `/api/assets/${a.id}/thumb${a.size ? `?v=${a.size}` : ''}`
+// 列表里的横图铺得宽，用更清晰的缩略图；序列帧直接播放；手动改过格子后 frames 会变。f4 对应 frames.py 的 VERSION，一起改，免得浏览器一直用旧动图
+export const cardUrl = (a) => (a.category === 'seq' ? `/api/assets/${a.id}/play?v=${a.size}_${a.frames}_f4`
+  : a.width > 320 && a.width > a.height * 1.5 ? `/api/assets/${a.id}/wide?v=${a.size}` : thumbUrl(a))
+
+export const num = (v) => (v || 0).toLocaleString('en-US')
+export const fileUrl = (id) => `/api/assets/${id}/file`
+export const topicLabel = (t) => IMAGE_TOPICS.find((x) => x.value === t)?.label || t
+
+// 游戏里的文件名看不懂，有台词、角色和小类时用它们当名字
+export function titleOf(a) {
+  if (a.kind === 'audio') return a.note || a.text || a.title || a.name
+  if (a.note || a.title) return a.note || a.title
+  const model = a.model?.name || a.model
+  if (model) return [a.speaker, model].filter(Boolean).join(' ')
+  const sub = a.topic?.split('/')[1]
+  if (a.speaker && sub && a.topic.startsWith('role/')) return `${a.speaker} ${sub}`
+  return a.name.replace(/\.\w+$/, '')
+}

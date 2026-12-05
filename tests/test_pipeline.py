@@ -3,6 +3,7 @@ import json
 import os
 import struct
 import shutil
+import subprocess
 import sys
 import time
 import zipfile
@@ -166,7 +167,7 @@ def test_full_flow(env):
         assert job.stats["pck_scan"]["pending"] == 0
 
 
-def test_api(env):
+def test_api(env, monkeypatch):
     tmp, settings = env
     game = make_game(tmp, {"1.blk": "Assets/UI/x.png|40|40\nAssets/UI/Sub/y.png|20|20"})
     settings.save({
@@ -189,6 +190,7 @@ def test_api(env):
     assert j["status"] == "done", j["log"]
     r = c.get("/api/assets", params={"kind": "image", "folder": "Assets/UI"}).json()
     assert r["total"] == 2
+    assert {u["kind"] for u in c.get("/api/usage").json()} >= {"image"} and all(u["size"] > 0 for u in c.get("/api/usage").json())
     r2 = c.get("/api/assets", params={"kind": "image", "q": "y.png"}).json()
     assert r2["total"] == 1
     yid = r2["items"][0]["id"]
@@ -224,6 +226,25 @@ def test_api(env):
     assert c.get(f"/api/assets/{vid_id}/file", params={"raw": True}).content[:4] == b"CRID"
     res = c.post("/api/export/folder", json={"ids": [vid_id]}).json()
     assert res["ok"] == 1 and (tmp / "out" / "HD/Gacha/Gacha_Test.mp4").is_file()
+    # 封面：临时转换后截一帧，转换出的视频不留下
+    for f in (tmp / "lib/cache/video").glob("*.mp4"):
+        f.unlink()
+
+    from PIL import Image
+
+    def fake_ffmpeg(args, **kw):
+        if args[0] != "ffmpeg":
+            return real_run(args, **kw)
+        Image.new("RGB", (480, 270), "red").save(args[-1])
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    real_run = subprocess.run
+    with monkeypatch.context() as m:
+        m.setattr("zzzlib.media.find_ffmpeg", lambda s: "ffmpeg")
+        m.setattr(subprocess, "run", fake_ffmpeg)
+        r = c.get(f"/api/assets/{vid_id}/thumb")
+    assert r.status_code == 200 and r.content[8:12] == b"WEBP"
+    assert not list((tmp / "lib/cache").rglob("*.mp4"))
     # 缺密钥时说明原因，而不是显示工具的原始输出
     from zzzlib import media
     from zzzlib.db import get_db
@@ -262,6 +283,19 @@ def test_audio_64bit_id(env):
     assert detail["wem_id"] == wem_id and detail["export_name"].endswith(f"/{wem_id}.wav")
 
 
+def test_wide_thumbnail(env):
+    """横图在列表里铺得很宽，缩略图不能只有 320 宽。"""
+    from PIL import Image
+    from zzzlib import media
+
+    tmp, settings = env
+    settings.save({"library_dir": str(tmp / "lib")})
+    (tmp / "lib/assets").mkdir(parents=True)
+    Image.new("RGB", (3440, 1080)).save(tmp / "lib/assets/a.png")
+    sizes = [Image.open(media.thumbnail(settings.load(), {"id": 1, "file": "a.png"}, wide=w)).size for w in (False, True)]
+    assert sizes == [(320, 100), (1019, 320)]
+
+
 def test_clear_cache(env, monkeypatch):
     """只清理选中的缓存，不碰素材和数据库。"""
     from fastapi.testclient import TestClient
@@ -296,14 +330,13 @@ def test_install_buttons_have_backend(env):
     from zzzlib import tools
 
     vue = (ROOT / "web/src/views/Settings.vue").read_text("utf-8")
-    ids = {t for call in re.findall(r"install\(\[([^\]]*)\]\)", vue) for t in re.findall(r"'(\w+)'", call)}
+    ids = set(re.findall(r"id: '(\w+)'", re.search(r"const TOOLS = \[(.*?)\n\]", vue, re.S)[1]))
     assert "ffmpeg" in ids
     assert ids <= set(tools.TOOLS) | {"hoyo_usm", "voices"}
 
 
 def test_hoyo_usm_keys(env, monkeypatch):
     """pip 装的 hoyo-usm 不带密钥库：安装时要一起下载，并在调用时传给它。"""
-    import subprocess
 
     from zzzlib import tools
     from zzzlib.jobs import Job
@@ -424,6 +457,68 @@ def test_unpack_selected_categories(env, monkeypatch):
         w.execute("DELETE FROM meta WHERE key='category_rules'")
     monkeypatch.setattr(db_mod, "_db", None)
     assert c.get("/api/stats").json()["categories"] == {"ui": 2, "model": 2, "fx": 1}
+
+
+def test_unpack_selected_topics(env, monkeypatch):
+    """只解包某个种类里的几个小类。"""
+    tmp, settings = env
+    blk = "Sprite/IconRole01.png|8|8\nSprite/Btn_Ok.png|8|8\nTexture2D/Monster_A_D.png|16|16\nTexture2D/Device_B_D.png|4|4"
+    game = make_game(tmp, {"1.blk": blk})
+    settings.save({"game_dir": str(game), "library_dir": str(tmp / "lib"), "animestudio_cli": tool_path(tmp, "fake_animestudio.py")})
+    from fastapi.testclient import TestClient
+    from zzzlib import unpack
+    from zzzlib.app import app
+
+    build = unpack.build_cli_command
+    monkeypatch.setattr(
+        unpack, "build_cli_command",
+        lambda *a, **k: [sys.executable, str(Path(__file__).with_name("fake_animestudio.py")), *build(*a, **k)[1:]],
+    )
+    c = TestClient(app)
+
+    def run(cats, **extra):
+        assert c.post("/api/job/unpack", json={"kinds": ["image"], "categories": cats, **extra}).status_code == 200
+        while c.get("/api/job").json()["status"] == "running":
+            time.sleep(0.05)
+        assert c.get("/api/job").json()["status"] == "done", c.get("/api/job").json()["log"]
+        return sorted(a["name"] for a in c.get("/api/assets", params={"kind": "image"}).json()["items"])
+
+    assert c.post("/api/job/unpack", json={"kinds": ["image"], "categories": ["ui/没有这个"]}).status_code == 400
+    assert run(["ui/role", "model/敌人"]) == ["IconRole01.png", "Monster_A_D.png"]
+    assert c.get("/api/settings").json()["image_categories"] == ["ui/role", "model/敌人"]
+    missing = c.get("/api/stats").json()["missing"]
+    assert {"ui/misc", "model/道具"} <= set(missing) and not {"ui/role", "model/敌人"} & set(missing)
+    # 多勾了自动补上；少勾后强制重做，没勾的保留
+    assert run(["ui", "model/敌人"]) == ["Btn_Ok.png", "IconRole01.png", "Monster_A_D.png"]
+    assert run(["model/道具"], force=True) == ["Btn_Ok.png", "Device_B_D.png", "IconRole01.png", "Monster_A_D.png"]
+    assert not {"ui/misc", "ui/role", "model/敌人"} & set(c.get("/api/stats").json()["missing"])  # 没选但以前解过
+
+    # 删掉没选的：文件没了，收藏的留下，标签还在，再选上能恢复
+    rows = {a["name"]: a for a in c.get("/api/assets", params={"kind": "image"}).json()["items"]}
+    file = tmp / "lib" / "assets" / "_无容器/Texture2D/1/Monster_A_D.png"
+    assert file.is_file()
+    c.patch(f"/api/assets/{rows['Btn_Ok.png']['id']}", json={"favorite": True})
+    c.patch(f"/api/assets/{rows['Monster_A_D.png']['id']}", json={"note": "记一下"})
+    drop = ["ui/misc", "ui/role", "model/敌人"]
+    assert c.post("/api/job/clean", json={"drop": drop, "keep": drop}).status_code == 400
+    assert c.post("/api/job/clean", json={"drop": drop, "keep": ["model/道具"]}).status_code == 200
+    while c.get("/api/job").json()["status"] == "running":
+        time.sleep(0.05)
+    assert c.get("/api/job").json()["status"] == "done", c.get("/api/job").json()["log"]
+    assert not file.exists()
+    assert c.get("/api/settings").json()["image_categories"] == ["model/道具"]
+    assert sorted(a["name"] for a in c.get("/api/assets", params={"kind": "image"}).json()["items"]) == ["Btn_Ok.png", "Device_B_D.png"]
+    assert not any(t["free"] for t in c.get("/api/image-types").json()["ui"])
+    assert run(["model/道具"]) == ["Btn_Ok.png", "Device_B_D.png"]  # 不会自己跑回来
+    assert run(["ui", "model"]) == ["Btn_Ok.png", "Device_B_D.png", "IconRole01.png", "Monster_A_D.png"]
+    assert file.is_file()
+    assert c.get(f"/api/assets/{rows['Monster_A_D.png']['id']}").json()["note"] == "记一下"
+
+    # 一个种类的小类全选上，就记成整个种类
+    types = c.get("/api/image-types").json()
+    assert {t["id"] for t in types["model"] if t["size"]} == {"model/敌人", "model/道具"}
+    run([t["id"] for t in types["model"]])
+    assert c.get("/api/settings").json()["image_categories"] == ["model"]
 
 
 def test_topic_rules():
@@ -592,9 +687,9 @@ def test_frames(env, monkeypatch):
         d.rectangle((x, y, x + 127, y + 127), (40, 60, 90, 255))
         d.line((x, y + 127, x + 127, y), (200, 180, 40, 255), 9)
         d.ellipse((x + 20 + i * 2, y + 30, x + 60 + i * 2, y + 70), (250, 80, 60, 255))
-    assert frames.detect(sheet) == (128, 128, 4, 10)
+    assert frames.detect(sheet) == (128, 128, 4, 10, False)
     assert frames.detect(Image.new("RGBA", (256, 256), "red")) is None
-    assert frames.detect(Image.new("RGBA", (384, 192)), "loot_5_die_size_256_256_8f.png") == (96, 96, 4, 8)
+    assert frames.detect(Image.new("RGBA", (384, 192)), "loot_5_die_size_256_256_8f.png") == (96, 96, 4, 8, False)
     assert frames.detect(Image.new("RGBA", (512, 512)), "weapon_8_single_size_512_512_1f.png") is None
     # 转圈的画面隔 5 行最像，但每一行处都像，一行才是一帧
     dips = [frames.Dip(x, x, p) for x, p in ((128, 0.57), (256, 0.61), (384, 0.76), (511, 0.59), (640, 0.36))]
@@ -613,7 +708,7 @@ def test_frames(env, monkeypatch):
     sheet.save(next((tmp / "lib" / "assets").rglob("HIA_Seq_001.png")))
     url = f"/api/assets/{a['id']}"
     assert c.get(f"/api/assets/{wall['id']}/play").status_code == 400
-    assert c.get(url + "/frames").json()["grid"] == {"w": 128, "h": 128, "cols": 4, "count": 10}
+    assert c.get(url + "/frames").json()["grid"] == {"w": 128, "h": 128, "cols": 4, "count": 10, "flip": False}
 
     def play():
         r = c.get(url + "/play")
@@ -648,6 +743,58 @@ def test_frames(env, monkeypatch):
     assert "ffmpeg" in c.get(url + "/video?fps=15").json()["detail"]
 
 
+def _sheet(path: Path, count: int, size=(1024, 512)):
+    """count 帧的序列帧：每格 128×128，一个黄点每帧往右挪一点。"""
+    from PIL import Image, ImageDraw
+
+    im = Image.new("RGBA", size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for i in range(count):
+        x, y = (i % 8) * 128, (i // 8) * 128
+        d.rectangle([x + 20, y + 20, x + 108, y + 108], fill=(40, 90, 200, 255))
+        d.ellipse([x + 30 + i * 4, y + 40, x + 60 + i * 4, y + 70], fill=(250, 220, 40, 255))
+    im.save(path)
+    return path
+
+
+def test_sniff_sequences(tmp_path):
+    """名字认不出种类的图，看内容判断是不是序列帧；帧太少、太小、顶点动画数据都不算。"""
+    from zzzlib import frames
+
+    many = frames.sniff(_sheet(tmp_path / "a.png", 14), "ItemBubble_GachaTicket1.png")
+    assert json.loads(many)["grid"][3] == 14 and frames.is_seq("ItemBubble_GachaTicket1.png", many)
+    few = frames.sniff(_sheet(tmp_path / "b.png", 4), "Fish_Shell.png")
+    assert not frames.is_seq("Fish_Shell.png", few)
+    assert not frames.is_seq("NPC_Male_Size03_AnimationTexture.png", many)
+    assert frames.sniff(_sheet(tmp_path / "c.png", 2, (256, 128)), "Small.png") is None
+    assert not frames.is_seq("x.png", None) and not frames.is_seq("x.png", "坏的")
+
+
+def test_sniffed_sequence_survives_rebuild(env):
+    """看内容认出的序列帧，规则变化重新分类时还是序列帧；解包时选了序列帧就要全部导出才看得到它们。"""
+    from zzzlib import category, frames
+    from zzzlib.db import Database
+
+    tmp, _settings = env
+    db = Database(tmp / "lib" / "library.db")
+    seq = frames.record(1, frames.Grid(128, 128, 8, 14))
+    with db.write() as c:
+        src = c.execute("INSERT INTO sources(key, kind, location, size, fingerprint) VALUES ('1.blk', 'blk', 'x', 1, 'f')").lastrowid
+        for i, (name, saved) in enumerate([("ItemBubble_IconCoin.png", seq), ("Tex.png", frames.record(1, None))]):
+            c.execute(
+                "INSERT INTO assets(kind, uid, name, folder, source_id, category, frames) VALUES ('image', ?, ?, 'x/Texture2D/1', "
+                + str(src) + ", 'other', ?)",
+                (f"image:{i}", name, saved),
+            )
+        c.execute("DELETE FROM meta WHERE key='category_rules'")
+    category.rebuild(db)
+    assert {r["name"]: r["category"] for r in db.query("SELECT name, category FROM assets")} == {
+        "ItemBubble_IconCoin.png": "seq", "Tex.png": "other",
+    }
+    assert category.texture_name_filters(frozenset({"seq/其他"}), set()) is None
+    assert category.texture_name_filters(frozenset({"ui/story"}), set()) is not None
+
+
 def test_mindscape_groups():
     from zzzlib.category import find_groups
 
@@ -660,6 +807,23 @@ def test_mindscape_groups():
     ]
     groups = find_groups(rows)
     assert list(groups) == [3] and sorted(groups[3]) == [1, 2, 3, 4]
+
+
+def test_weapon_gacha_groups():
+    """音擎抽卡用的 _GaCha 小图和音擎图是同一张，跨来源文件合并；抽卡大图 GachaEF 不合并。"""
+    from zzzlib.category import find_groups
+
+    def row(i, name, source, w, folder="x/Sprite/1"):
+        return {"id": i, "name": name, "folder": folder, "source_id": source, "width": w, "height": w}
+
+    rows = [
+        row(1, "Weapon_S_1191.png", 1, 373), row(2, "Weapon_S_1191.png", 1, 400, "x/Texture2D/1"),
+        row(3, "Weapon_S_1191Big.png", 2, 203), row(4, "Weapon_S_1191_GaCha.png", 3, 115),
+        row(5, "Weapon_S_1191_GaCha.png", 3, 120, "x/Texture2D/3"), row(6, "Weapon_S_1191_GachaEF.png", 4, 940),
+        row(7, "Weapon_S_1211.png", 1, 383), row(8, "Weapon_S_1211Smal.png", 5, 77),  # 游戏里拼错的 Small
+    ]
+    groups = find_groups(rows)
+    assert list(groups) == [1, 7] and sorted(groups[1]) == [1, 2, 3, 4, 5] and sorted(groups[7]) == [7, 8]
 
 
 def test_merge_versions(env, monkeypatch):
@@ -840,3 +1004,110 @@ def test_spares():
         "Ann_Hair_01": head, "Ann_Hair_02": head, "Ann_Arm_1": [(1, 2), (0, 1), (0, 1)], "Ann_Arm_2": [(1, 2), (0, 1), (0.2, 1.2)],
     }
     assert models.find_spares("Monster_Ann", boxes) == {"Monster_AnnGrey", "Monster_AnnGrey_Badge", "Ann_Hair_02"}
+
+
+def test_atlas_named_frames_bottom_up():
+    """名字写了 _500x800_atlas_16384x8192_N 的图：缩小过、从左下角往上排、最上一行被切掉一截。"""
+    from PIL import Image
+    from zzzlib import frames
+
+    # 原图 16384 宽缩成 4096，每帧 600x830 → 150x207.5，一行 27 帧；12 帧排两行
+    im = Image.new("RGBA", (4096, 400))
+    for i in range(30):
+        x, y = (i % 27) * 150, 400 - (i // 27 + 1) * 207.5
+        im.paste((i * 8, 0, 0, 255), (round(x), max(0, round(y)), round(x) + 150, round(y + 207.5)))
+    grid = frames.detect(im, "116_100100022_600x830_atlas_16384x8192_30.png")
+    assert grid == (150, 207.5, 27, 30, True)
+    out = list(frames.split(im, grid))
+    assert len(out) == 30 and all(f.size == (150, 208) for f in out)
+    assert out[0].getpixel((75, 100))[0] == 0 and out[28].getpixel((75, 150))[0] == 28 * 8
+    assert out[28].getpixel((75, 5))[3] == 0  # 被切掉的上半截留空
+
+
+def test_tv_sized_sequences_go_to_hollow_tv():
+    """名字认不出的序列帧，每帧是空洞电视的画面大小（256x188，可能缩小过）就归到空洞电视。"""
+    from zzzlib import category, frames
+
+    tv = frames.record(1, frames.Grid(256, 188, 4, 16))
+    assert category.topic_of("Devilboo_Down.png", "seq", tv) == "空洞电视"
+    assert category.unit_of("Devilboo_Down.png", "seq", frames.record(1, frames.Grid(128, 94, 8, 30))) == "seq/空洞电视"
+    assert category.topic_of("Devilboo_Down.png", "seq", frames.record(1, frames.Grid(256, 256, 4, 16))) == "其他"
+    assert category.topic_of("Devilboo_Down.png", "seq") == "其他"
+    assert category.topic_of("Gacha_Foo.png", "seq", tv) == "抽卡"  # 名字认得出的按名字
+
+
+def test_minigame_sequences():
+    """小游戏：名字里的帧数后面还有后缀或空格；同一来源文件里名字认不出的序列帧也算小游戏。"""
+    from PIL import Image
+    from zzzlib import category, frames
+
+    assert category.classify("x", "vehicle_5_move_size_256_256_8f_back.png", set()) == "seq"
+    assert category.topic_of("vehicle_4_move_size_256_256_16f .png", "seq") == "小游戏"
+    assert category.topic_of("Bullet_Common8_Loop.png", "seq") == category.topic_of("BOSS_1_END.png", "seq") == "小游戏"
+    assert frames.detect(Image.new("RGBA", (1024, 512)), "vehicle_5_move_size_256_256_8f_back.png") == (256, 256, 4, 8, False)
+
+    class Db:
+        rows = [
+            {"id": 1, "name": "vehicle_1_idle_size_256_256_4f_back.png", "source_id": 7},
+            {"id": 2, "name": "MineBoom.png", "source_id": 7},
+            {"id": 3, "name": "MineBoom.png", "source_id": 8},
+        ]
+        rows = [{"folder": "f", "width": 1, "height": 1, "size": 1, "category": "seq", "topic": None, "role": None,
+                 "title": None, "group_id": None, "frames": None, **r} for r in rows]
+        path = Path("nowhere/library.db")
+        changes = []
+
+        def query(self, *_):
+            return self.rows
+
+        def write(self):
+            db = self
+
+            class C:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_):
+                    pass
+
+                def execute(self, *_):
+                    pass
+
+                def executemany(self, _sql, rows):
+                    db.changes += rows
+            return C()
+
+    db = Db()
+    category.regroup(db)
+    assert {r[-1]: r[0] for r in db.changes} == {1: "小游戏", 2: "小游戏", 3: "其他"}
+
+
+def test_relic_sequences():
+    from zzzlib import category
+
+    for name in ("AbyssS2_Relic_001.png", "AbyssS2_Relic_Kafka1.png", "Zenkov_Relic_004.png", "Coop_Relic_002.png"):
+        assert category.classify("x", name, set()) == "seq"
+        assert category.topic_of(name, "seq") == "遗物"
+
+
+def test_bangboo_web_and_camp_icons():
+    from zzzlib import category
+
+    assert category.topic_of("BangbooMicroWebRoleCircle3129.png") == "bangboo/头像"
+    assert category.topic_of("BangbooMicroWebRole3129.png") == "bangboo/照片"
+    assert category.topic_of("BangbooMicroWebRoleBg02.png") == "misc"
+    assert category.topic_of("IconCampE.S.D.png") == category.topic_of("SocialCircle_HeadIcon_2013.png") == "role/阵营图标"
+
+
+def test_npc_bubbles():
+    from zzzlib import category
+
+    assert category.topic_of("IconNPCBubble14.png") == category.topic_of("IconNpcBubble_Inside01.png") == "bubble/NPC 气泡"
+    assert category.topic_of("IconMissionBubble31.png") == "bubble/任务气泡"
+
+
+def test_map_pics():
+    from zzzlib import category
+
+    assert category.topic_of("Map14_Pic.png") == "scene/地图图标"
+    assert category.topic_of("Map14_Pic_Bg.png") == "misc"

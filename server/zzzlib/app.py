@@ -10,9 +10,9 @@ from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, frames, gamefs, media, models, tools, unpack, videos, voices
+from . import __version__, category, frames, gamefs, media, models, tools, unpack, videos, voices
 from . import settings as settings_mod
-from .category import CATEGORIES, TOPIC_ORDER
+from .category import TOPIC_ORDER
 from .db import get_db
 from .jobs import jobs
 from .roles import ROLES
@@ -55,7 +55,7 @@ def check_settings():
     s = S()
     data_dir = gamefs.find_data_dir(s.game_dir)
     game = {"ok": bool(data_dir), "message": str(data_dir) if data_dir else "没找到 ZenlessZoneZero_Data/StreamingAssets"}
-    version = unpack.current_version(s, data_dir)
+    version = unpack.current_version(data_dir)
     lib_ok, lib_msg = True, str(s.library_path)
     try:
         s.library_path.mkdir(parents=True, exist_ok=True)
@@ -101,6 +101,28 @@ def install_tools(data: dict = Body(...)):
     return job.to_dict()
 
 
+@app.get("/api/usage")
+def get_usage():
+    """各类内容占多大。图片存在素材库里，音频和视频在游戏文件里。"""
+    rows = DB().query("SELECT kind, category, COUNT(*) files, SUM(size) size FROM assets WHERE removed<2 GROUP BY kind, category ORDER BY size DESC")
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/image-types")
+def image_types():
+    """解包时能选的图片种类和小类，以及已经解出来的各占多大、清理能腾出多少。"""
+    out = {cat: [{"id": u, "size": 0, "free": 0} for u in units] for cat, units in category.UNITS.items()}
+    by_id = {t["id"]: t for types in out.values() for t in types}
+    for r in DB().query(
+        f"SELECT name, category, MAX(frames) frames, SUM(size) size, SUM(CASE WHEN {unpack.CLEANABLE} THEN size ELSE 0 END) free"
+        " FROM assets WHERE kind='image' AND removed=0 GROUP BY category, name"
+    ):
+        t = by_id[category.unit_of(r["name"], r["category"], r["frames"])]
+        t["size"] += r["size"]
+        t["free"] += r["free"]
+    return out
+
+
 @app.get("/api/cache")
 def get_cache():
     return media.cache_usage(S())
@@ -124,6 +146,22 @@ def get_job():
     return jobs.current.to_dict() if jobs.current else None
 
 
+@app.post("/api/job/clean")
+def start_clean(data: dict = Body(...)):
+    """删掉 drop 里的图片，以后只解包 keep 里的。"""
+    drop = category.expand(data.get("drop", []))
+    keep = category.expand(data.get("keep", [])) - drop
+    if not drop or not keep:
+        raise HTTPException(400, "至少要留下一种图片")
+    if jobs.busy():
+        raise HTTPException(409, "已有任务在运行")
+    s = settings_mod.save({"image_categories": category.shorten(keep)})
+    try:
+        return jobs.start("unpack", "清理", lambda j: unpack.run_clean(j, s, drop)).to_dict()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e)) from e
+
+
 @app.post("/api/job/unpack")
 def start_unpack(data: dict = Body(default={})):
     kinds = [k for k in data.get("kinds", ["image", "audio", "video"]) if k in KIND_SOURCE or k == "model"]
@@ -131,7 +169,7 @@ def start_unpack(data: dict = Body(default={})):
         raise HTTPException(400, "请至少选择一种素材")
     s = S()
     if "image" in kinds and "categories" in data:
-        cats = [k for k in CATEGORIES if k in data["categories"]]
+        cats = category.shorten(category.expand(data["categories"]))
         if not cats:
             raise HTTPException(400, "请至少选择一种图片")
         if not jobs.busy():
@@ -186,6 +224,25 @@ def _tags_for(db, ids: list[int]) -> dict[int, list[dict]]:
     return out
 
 
+LANG_WHERE = " AND lang IN (?, 'sfx')"  # 只看一种语言的语音，音效不分语言
+LANG_ORDER = ("chinese(prc)", "english(en)", "japanese(jp)", "korean(kr)")
+
+
+def _langs_for(db, titles: list[str]) -> dict[str, dict[str, int]]:
+    """同一句台词各种语言的版本：{台词名: {语言: id}}。台词名在每种语言里都是唯一的。"""
+    out: dict = {}
+    for i in range(0, len(titles), 500):
+        chunk = titles[i:i + 500]
+        for r in db.query(
+            f"SELECT id, lang, title FROM assets WHERE kind='audio' AND removed=0 AND title IS NOT NULL"
+            f" AND title IN ({','.join('?' * len(chunk))})",
+            chunk,
+        ):
+            out.setdefault(r["title"], {})[r["lang"]] = r["id"]
+    rank = {l: n for n, l in enumerate(LANG_ORDER)}
+    return {t: dict(sorted(v.items(), key=lambda x: rank.get(x[0], 99))) for t, v in out.items()}
+
+
 ASSET_FIELDS = (
     "id, kind, name, folder, ext, file, wem_id, bank_id, lang, size, width, height,"
     " first_version, updated_version, removed, favorite, note, source_id, duration, category, topic, group_id, frames, role, title, speaker, text"
@@ -208,9 +265,12 @@ def _asset_dict(row) -> dict:
     return a
 
 
-def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category="", topic="", merge=False, role=""):
+def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category="", topic="", merge=False, role="", lang=""):
     where, params = ["kind=?"], [kind]
     where.append("removed=1" if removed else "removed=0")
+    if kind == "audio" and lang:
+        where.append(LANG_WHERE[5:])
+        params.append(lang)
     if category:
         where.append("category=?")
         params.append(category)
@@ -285,13 +345,14 @@ def list_assets(
     category: str = "",
     topic: str = "",
     role: str = "",
+    lang: str = "",
     merge: bool = False,
     sort: str = "folder",
     offset: int = 0,
     limit: int = Query(100, le=500),
 ):
     db = DB()
-    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge, role)
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge, role, lang)
     total = db.one(f"SELECT COUNT(*) n FROM assets WHERE {where}", params)["n"]
     rows = db.query(
         f"SELECT {ASSET_FIELDS} FROM assets WHERE {where} ORDER BY {_order(kind, sort, topic, role)} LIMIT ? OFFSET ?",
@@ -308,8 +369,11 @@ def list_assets(
             groups,
         )
     }
+    langs = _langs_for(db, [i["title"] for i in items if i["kind"] == "audio" and i["title"]])
     for i in items:
         i["tags"] = tags[i["id"]]
+        if i["kind"] == "audio" and i["title"]:
+            i["langs"] = langs.get(i["title"], {})
         i["sizes"] = sizes.get(i["group_id"], 1)  # 有几种大小
         model = models.owner(s.library_path, i) if merge else None
         if model:
@@ -331,16 +395,17 @@ def list_asset_ids(
     category: str = "",
     topic: str = "",
     role: str = "",
+    lang: str = "",
     merge: bool = False,
 ):
     """当前筛选条件下的全部 id，用于“全选”。"""
-    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge, role)
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge, role, lang)
     return [r["id"] for r in DB().query(f"SELECT id FROM assets WHERE {where} LIMIT 200000", params)]
 
 
 @app.get("/api/folders")
-def folders(kind: str = "image", category: str = "", topic: str = "", role: str = ""):
-    where, params = _filters(kind, "", "", None, False, "", "", False, category, topic, role=role)
+def folders(kind: str = "image", category: str = "", topic: str = "", role: str = "", lang: str = ""):
+    where, params = _filters(kind, "", "", None, False, "", "", False, category, topic, role=role, lang=lang)
     rows = DB().query(f"SELECT folder, COUNT(*) n FROM assets WHERE {where} GROUP BY folder", params)
     return [{"path": r["folder"], "count": r["n"]} for r in rows]
 
@@ -351,7 +416,7 @@ def _topic_rank(topic: str) -> int:
 
 
 @app.get("/api/stats")
-def stats(kind: str = "image", merge: bool = False, role: str = ""):
+def stats(kind: str = "image", merge: bool = False, role: str = "", lang: str = ""):
     db = DB()
     counts = {r["kind"]: r["n"] for r in db.query("SELECT kind, COUNT(*) n FROM assets WHERE removed=0 GROUP BY kind")}
     baseline = db.one("SELECT value FROM meta WHERE key='baseline_version'")
@@ -367,8 +432,9 @@ def stats(kind: str = "image", merge: bool = False, role: str = ""):
     for r in db.query(
         f"SELECT category, topic, {'SUM(COALESCE(group_id=id, 1))' if merge else 'COUNT(*)'} n"
         f" FROM assets WHERE kind=? AND removed=0 AND category IS NOT NULL{' AND role=?' if role else ''}"
+        f"{LANG_WHERE if kind == 'audio' and lang else ''}"
         " GROUP BY category, topic",
-        (kind, role) if role else (kind,),
+        (kind, *([role] if role else []), *([lang] if kind == "audio" and lang else [])),
     ):
         categories[r["category"]] = categories.get(r["category"], 0) + r["n"]
         if r["topic"]:
@@ -379,6 +445,12 @@ def stats(kind: str = "image", merge: bool = False, role: str = ""):
     def rank(cat: str, topic: str):
         return rules.rank(cat, topic) if rules else _topic_rank(topic)
 
+    # 没选来解包、也没有图片的小类，界面上显示成灰色。“角色模型”是从“角色”里分出来的
+    missing: list = []
+    if kind == "image" and not role:
+        chosen = category.expand(S().image_categories)
+        have = {f"{cat}/{t.split('/')[0].removesuffix('模型').strip()}" for cat, ts in topics.items() for t in ts}
+        missing = [u for units in category.UNITS.values() for u in units if u not in chosen and u not in have]
     topics = {cat: dict(sorted(t.items(), key=lambda x: rank(cat, x[0]))) for cat, t in topics.items()}
     if rules:  # 视频和音频的种类直接按这个顺序显示
         categories = dict(sorted(categories.items(), key=lambda x: rank(x[0], next(iter(topics[x[0]])))))
@@ -386,6 +458,7 @@ def stats(kind: str = "image", merge: bool = False, role: str = ""):
         "counts": counts,
         "categories": categories,
         "topics": topics,
+        "missing": missing,
         "favorites": favs,
         "baseline": baseline["value"] if baseline else None,
         "versions": versions,
@@ -493,9 +566,19 @@ def batch_assets(data: dict = Body(...)):
 @app.get("/api/assets/{asset_id}/thumb")
 def asset_thumb(asset_id: int):
     a = _get_asset(asset_id)
+    if a["kind"] == "audio":
+        raise HTTPException(400, "音频没有缩略图")
+    path = media.video_thumbnail(S(), DB(), a) if a["kind"] == "video" else media.thumbnail(S(), a)
+    return FileResponse(path, headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
+@app.get("/api/assets/{asset_id}/wide")
+def asset_wide(asset_id: int):
+    """横图的清晰缩略图。"""
+    a = _get_asset(asset_id)
     if a["kind"] != "image":
-        raise HTTPException(400, "不是图片")
-    return FileResponse(media.thumbnail(S(), a), headers={"Cache-Control": "max-age=31536000, immutable"})
+        raise HTTPException(400, "只有图片有这种缩略图")
+    return FileResponse(media.thumbnail(S(), a, wide=True), headers={"Cache-Control": "max-age=31536000, immutable"})
 
 
 def _get_frames_asset(asset_id: int):
@@ -527,7 +610,7 @@ def put_frames(asset_id: int, data: dict = Body(...)):
     """手动填写每帧的宽高和帧数；不填宽高就恢复自动识别。"""
     a = _get_frames_asset(asset_id)
     if data.get("w") and data.get("h"):
-        grid = frames.manual(a["width"], a["height"], float(data["w"]), float(data["h"]), int(data.get("count") or 0))
+        grid = frames.manual(a["width"], a["height"], float(data["w"]), float(data["h"]), int(data.get("count") or 0), bool(data.get("flip")))
         media.save_frame_grid(DB(), a, grid, manual=True)
     else:
         with DB().write() as c:

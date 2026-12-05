@@ -14,7 +14,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 
-from . import akpk, category, gamefs, models, usm, videos, voices
+from . import akpk, category, frames, gamefs, models, usm, videos, voices
 from .db import Database, get_db
 from .jobs import Job
 from .settings import Settings
@@ -36,14 +36,8 @@ def lang_display(lang: str) -> str:
     return LANG_NAMES.get(lang.lower(), lang)
 
 
-def current_version(settings: Settings, data_dir: Path | None) -> str:
-    if settings.version_label.strip():
-        return settings.version_label.strip()
-    if data_dir:
-        v = gamefs.detect_version(data_dir)
-        if v:
-            return v
-    return dt.date.today().isoformat()
+def current_version(data_dir: Path | None) -> str:
+    return (gamefs.full_version(data_dir) if data_dir else "") or dt.date.today().isoformat()
 
 
 def now() -> str:
@@ -84,17 +78,16 @@ def sync_sources(db: Database, files: list[gamefs.GameFile], kind: str, version:
     return {"files": len(files), "added": added, "changed": changed, "removed": removed, "pending": pending}
 
 
-def mark_orphans_removed(db: Database, kind: str, categories: frozenset[str] = category.ALL) -> int:
+def mark_orphans_removed(db: Database, kind: str, want: frozenset[str] = category.ALL) -> int:
     """来源文件已从游戏里消失的素材标记为已移除。没在解包的图片种类不动，因为不知道它们是否挪到了别的文件。"""
-    cats = sorted(categories)
-    cond = "" if categories == category.ALL else f" AND category IN ({','.join('?' * len(cats))})"
     with db.write() as c:
-        cur = c.execute(
-            "UPDATE assets SET removed=1, updated_at=datetime('now') WHERE kind=? AND removed=0 AND source_id IN"
-            f" (SELECT id FROM sources WHERE status='removed'){cond}",
-            (kind, *(cats if cond else ())),
-        )
-        return cur.rowcount
+        rows = c.execute(
+            "SELECT id, name, category, frames FROM assets WHERE kind=? AND removed=0 AND source_id IN (SELECT id FROM sources WHERE status='removed')",
+            (kind,),
+        ).fetchall()
+        gone = [(r["id"],) for r in rows if want == category.ALL or category.unit_of(r["name"], r["category"], r["frames"]) in want]
+        c.executemany("UPDATE assets SET removed=1, updated_at=datetime('now') WHERE id=?", gone)
+        return len(gone)
 
 
 def _signed64(v: int | None) -> int | None:
@@ -115,10 +108,12 @@ def upsert_asset(c, uid: str, values: dict, version: str, changed_fields: tuple[
     is_changed = any(row[k] != values.get(k) for k in changed_fields if k in values)
     sets = dict(values)
     sets["removed"] = 0
-    if is_changed or row["removed"]:
+    if is_changed or row["removed"] == 1:
         sets["updated_version"] = version
     assignments = ",".join(f"{k}=?" for k in sets) + ",updated_at=datetime('now')"
     c.execute(f"UPDATE assets SET {assignments} WHERE id=?", (*sets.values(), row["id"]))
+    if row["removed"] == 2:
+        return "added"
     return "updated" if is_changed else "same"
 
 
@@ -154,12 +149,12 @@ def build_cli_command(
 
 
 def selected_categories(settings: Settings) -> frozenset[str]:
-    return category.ALL & frozenset(settings.image_categories) or category.ALL
+    return category.expand(settings.image_categories) or category.ALL
 
 
 def done_categories(src) -> frozenset[str]:
     """这个 .blk 已经导出过哪些种类。"""
-    return category.ALL if src["categories"] is None else frozenset(src["categories"].split(","))
+    return category.ALL if src["categories"] is None else category.expand(src["categories"].split(","))
 
 
 def _list_images(staging: Path) -> list[tuple[str, Path]]:
@@ -254,17 +249,22 @@ def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, sr
     sprites |= category.sprite_names((folder, name) for folder, name, _p in produced)
     for folder, name, p in produced:
         cat = category.classify(folder, name, sprites)
-        if cat not in want:
+        sniffed = None
+        if cat == "other":  # 名字认不出的，看内容是不是序列帧
+            sniffed = frames.sniff(p, name)
+            if frames.is_seq(name, sniffed):
+                cat = "seq"
+        if category.unit_of(name, cat, sniffed) not in want:
             continue
         dest_rel = f"{folder}/{name}" if folder else name
         dest = assets_dir / dest_rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(p), str(dest))
         w, h = _image_size(dest)
-        rows.append((dest_rel, folder, name, dest.stat().st_size, w, h, cat))
+        rows.append((dest_rel, folder, name, dest.stat().st_size, w, h, cat, sniffed))
 
     with db.write() as c:
-        for dest_rel, folder, name, size, w, h, cat in rows:
+        for dest_rel, folder, name, size, w, h, cat, sniffed in rows:
             uid = f"image:{dest_rel}"
             uids.append(uid)
             res = upsert_asset(
@@ -286,10 +286,14 @@ def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, sr
                 ("size", "width", "height"),
             )
             counts[res] += 1
+            if sniffed:  # 手动调过的格子不动
+                c.execute(
+                    "UPDATE assets SET frames=? WHERE uid=? AND COALESCE(json_extract(frames, '$.manual'), 0)=0", (sniffed, uid)
+                )
         # 这个文件以前产出过、这次没有的素材 → 标记为已移除（这次没导出的种类不算）
-        old = c.execute("SELECT id, uid, category FROM assets WHERE source_id=? AND removed=0", (src["id"],)).fetchall()
+        old = c.execute("SELECT id, uid, name, category, frames FROM assets WHERE source_id=? AND removed=0", (src["id"],)).fetchall()
         keep = set(uids)
-        gone = [r["id"] for r in old if r["uid"] not in keep and r["category"] in want]
+        gone = [r["id"] for r in old if r["uid"] not in keep and category.unit_of(r["name"], r["category"], r["frames"]) in want]
         for i in range(0, len(gone), 500):
             chunk = gone[i:i + 500]
             c.execute(f"UPDATE assets SET removed=1 WHERE id IN ({','.join('?' * len(chunk))})", chunk)
@@ -297,7 +301,7 @@ def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, sr
         c.execute(
             "UPDATE sources SET status='done', done_fingerprint=fingerprint, error=NULL, categories=?,"
             " asset_count=(SELECT COUNT(*) FROM assets WHERE source_id=? AND removed=0), updated_at=? WHERE id=?",
-            (None if done == category.ALL else ",".join(sorted(done)), src["id"], now(), src["id"]),
+            (None if done == category.ALL else ",".join(category.shorten(done)), src["id"], now(), src["id"]),
         )
     shutil.rmtree(staging, ignore_errors=True)
     return counts
@@ -361,9 +365,82 @@ def run_images(job: Job, settings: Settings, db: Database, data_dir: Path, versi
     try:
         job.check()
         stats["removed"] += mark_orphans_removed(db, "image", selected)
+        sniff_others(job, settings, db)
     finally:  # 中途取消时，已经解出来的图片也要归类
         category.regroup(db)
     shutil.rmtree(settings.library_path / "staging", ignore_errors=True)
+
+
+def sniff_others(job: Job, settings: Settings, db: Database) -> None:
+    """以前解出来、名字认不出种类的图，补看一次是不是序列帧。看过的会记下来，不再看。"""
+    todo = db.query(
+        "SELECT id, name, file FROM assets WHERE kind='image' AND removed=0 AND category='other' AND frames IS NULL"
+        " AND width>=? AND height>=?",
+        (frames.SEQ_MIN_SIDE, frames.SEQ_MIN_SIDE),
+    )
+    if not todo:
+        return
+    job.set_phase(f"从其他图片里找序列帧：{len(todo)} 张", len(todo))
+    assets_dir = settings.library_path / "assets"
+
+    def work(r):
+        if job.cancel_event.is_set():
+            return r, None
+        try:
+            return r, frames.sniff(assets_dir / r["file"], r["name"])
+        except Exception:  # noqa: BLE001  文件丢了、读不了的先跳过，下次再看
+            return r, None
+
+    found = 0
+    with ThreadPoolExecutor(max_workers=settings.workers) as pool:
+        for r, saved in pool.map(work, todo):
+            job.step(r["name"])
+            if not saved:
+                continue
+            seq = frames.is_seq(r["name"], saved)
+            found += seq
+            with db.write() as c:
+                c.execute("UPDATE assets SET frames=?, category=? WHERE id=?", (saved, "seq" if seq else "other", r["id"]))
+    job.info(f"在其他图片里找到 {found} 张序列帧")
+    job.check()
+
+
+# 能清理的图片：游戏里还有（可以再解包），也没收藏
+CLEANABLE = "removed=0 AND favorite=0 AND source_id IN (SELECT id FROM sources WHERE status<>'removed')"
+
+
+def run_clean(job: Job, settings: Settings, drop: frozenset[str]):
+    """删掉这些小类的图片文件。标签和备注留在库里，再解包时恢复。"""
+    db = get_db(settings.library_path)
+    rows = db.query(f"SELECT id, name, category, frames, file, size FROM assets WHERE kind='image' AND {CLEANABLE}")
+    rows = [r for r in rows if category.unit_of(r["name"], r["category"], r["frames"]) in drop]
+    job.set_phase(f"删除 {len(rows)} 张图片", len(rows))
+    with db.write() as c:  # 先记下这些要重新导出，中途停掉也不会漏
+        sources = c.execute("SELECT id, categories FROM sources WHERE kind='blk'").fetchall()
+        c.executemany(
+            "UPDATE sources SET categories=? WHERE id=?",
+            [(",".join(category.shorten(done_categories(s) - drop)), s["id"]) for s in sources],
+        )
+    freed = 0
+    try:
+        for i in range(0, len(rows), 1000):
+            job.check()
+            gone = []
+            for r in rows[i:i + 1000]:
+                try:
+                    (settings.library_path / "assets" / r["file"]).unlink(missing_ok=True)
+                except OSError as e:  # 文件正被占用，留着下次再删
+                    job.info(f"没删掉 {r['file']}：{e}")
+                    job.step(error=True)
+                    continue
+                gone.append((r["id"],))
+                freed += r["size"] or 0
+                job.step()
+            with db.write() as c:
+                c.executemany("UPDATE assets SET removed=2, updated_at=datetime('now') WHERE id=?", gone)
+    finally:
+        category.regroup(db)
+        job.set_phase(f"腾出了 {freed / 2**30:.1f} GB")
 
 
 # ---------------------------------------------------------------- 音频
@@ -508,7 +585,7 @@ def run_unpack(job: Job, settings: Settings, kinds: list[str], retry_errors: boo
     if not data_dir:
         raise RuntimeError("找不到游戏数据目录，请在设置里检查游戏路径")
     db = get_db(settings.library_path)
-    version = current_version(settings, data_dir)
+    version = current_version(data_dir)
     job.info(f"游戏数据目录：{data_dir}，版本：{version}")
     with db.write() as c:
         if not c.execute("SELECT value FROM meta WHERE key='baseline_version'").fetchone():

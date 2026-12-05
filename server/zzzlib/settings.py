@@ -29,7 +29,6 @@ class Settings:
     ffmpeg: str = "tools/ffmpeg/bin/ffmpeg.exe"  # hoyo-usm 合成视频时需要
     workers: int = 4  # 同时运行的解包进程数
     container_filter: str = ""  # 可选：只解包容器路径匹配这个正则的图片，如 NapResources/UI
-    version_label: str = ""  # 留空则自动读取游戏 config.ini 中的版本号
     image_types: list[str] = field(default_factory=lambda: ["Texture2D", "Sprite"])
     image_categories: list[str] = field(default_factory=lambda: list(CATEGORIES))  # 解包哪些种类的图片，见 category.py
 

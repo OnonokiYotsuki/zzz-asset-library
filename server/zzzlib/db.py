@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS assets (
     height INTEGER,
     first_version TEXT,
     updated_version TEXT,
-    removed INTEGER NOT NULL DEFAULT 0,
+    removed INTEGER NOT NULL DEFAULT 0, -- 1：游戏里已经没有了；2：用户清理掉了，可以再解包
     favorite INTEGER NOT NULL DEFAULT 0,
     note TEXT NOT NULL DEFAULT '',
     created_at TEXT DEFAULT (datetime('now')),
@@ -123,6 +123,8 @@ class Database:
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_role ON assets(role) WHERE role IS NOT NULL")
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_image_name ON assets(name) WHERE kind='image'")
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_group ON assets(group_id) WHERE group_id IS NOT NULL")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_assets_audio_title ON assets(title) WHERE kind='audio' AND title IS NOT NULL")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_assets_lang ON assets(kind, removed, lang, category, topic)")
         category.rebuild(self)
         videos.update(self)
         voices.rebuild(self)

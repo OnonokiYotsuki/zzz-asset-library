@@ -4,14 +4,17 @@
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 from typing import NamedTuple
 
 from PIL import Image, ImageChops
 
-VERSION = 2  # 改了识别方法就加一，已经存下的结果会重新识别；api.js 的 cardUrl 也要改
+VERSION = 4  # 改了识别方法就加一，已经存下的结果会重新识别；api.js 的 cardUrl 也要改
 SIZE = 1024  # 在缩小的图上识别就够准了
 RATIOS = (188 / 256, 1)  # 游戏里最常见的格子高宽比
+TV = (256, 188)  # 空洞电视的画面
 BLANK = 5  # 和底色相差不到这么多（0–255）就算空白
 
 
@@ -20,6 +23,7 @@ class Grid(NamedTuple):
     h: float
     cols: int
     count: int
+    flip: bool = False  # 从左下角开始往上一行行排
 
 
 class Dip(NamedTuple):
@@ -85,7 +89,7 @@ def _fits(total: float, size: float) -> bool:
 
 def _from_name(name: str, width: int, height: int) -> Grid | None:
     """小游戏的图在名字里写了每帧大小和帧数，如 companion_80_idle_size_256_256_8f。"""
-    m = re.search(r"_size_(\d+)_(\d+)_(\d+)f(?:\.|$)", name)
+    m = re.search(r"_size_(\d+)_(\d+)_(\d+)f(?:[._\s]|$)", name)
     if not m:
         return None
     fw, fh, count = map(int, m.groups())
@@ -98,9 +102,20 @@ def _from_name(name: str, width: int, height: int) -> Grid | None:
     return None
 
 
+def _from_atlas(name: str, width: int) -> Grid | None:
+    """活动小人的图写了每帧大小、原图大小和帧数，如 waiting_100100022_500x800_atlas_16384x8192_201。
+    从左下角开始一行行往上排，最上面一行没排满；图缩小过，最上面一行还可能被切掉一点。"""
+    m = re.search(r"_(\d+)x(\d+)_atlas_(\d+)x\d+_(\d+)(?:\.|$)", name)
+    if not m:
+        return None
+    fw, fh, aw, count = map(int, m.groups())
+    s = width / aw
+    return Grid(fw * s, fh * s, max(1, aw // fw), count, True)
+
+
 def detect(im: Image.Image, name: str = "") -> Grid | None:
     """认不出，或者只有一帧时返回 None。"""
-    grid = _from_name(name, im.width, im.height)
+    grid = _from_name(name, im.width, im.height) or _from_atlas(name, im.width)
     if grid:
         return grid if grid.count > 1 else None
     s = max(1, -(-max(im.size) // SIZE))
@@ -123,7 +138,7 @@ def detect(im: Image.Image, name: str = "") -> Grid | None:
         max(8, round(w / 36)),  # 再小的多半是画面里的网点
     )
     first = _smallest(xs, 0.15)
-    tv_w, tv_h = 256 / s, 188 / s  # 空洞电视的画面
+    tv_w, tv_h = TV[0] / s, TV[1] / s
     is_tv = used < h and w >= tv_w * 2 and _fits(used, tv_h)
     found = first is not None and first.p <= (0.45 if is_tv else 0.85)
     if not found and not is_tv:
@@ -161,12 +176,49 @@ def detect(im: Image.Image, name: str = "") -> Grid | None:
     return Grid(round(cw * s * 2) / 2, round(ch * s * 2) / 2, cols, count) if count > 1 else None
 
 
-def manual(width: int, height: int, w: float, h: float, count: int = 0) -> Grid:
-    """按手动填写的每帧宽高排格子，count 为 0 表示放满。"""
+# 名字认不出种类的图，看内容：切得出这么多帧才算序列帧。少于这个的多半是能平铺的地砖、几条鱼这种
+SEQ_MIN_FRAMES = 6
+SEQ_MIN_SIDE = 256  # 更小的不看
+_not_seq = re.compile(r"AnimationTexture|Font", re.I)  # 顶点动画数据、字体，看着像格子但不是动画
+
+
+def record(size: int, grid: Grid | None, manual: bool = False) -> str:
+    """存进数据库 assets.frames 的格子记录。size 是图片文件大小，图片更新后据此重新识别。"""
+    return json.dumps({"size": size, "grid": grid, "manual": manual, "version": VERSION})
+
+
+def sniff(path: Path, name: str) -> str | None:
+    """给名字认不出种类的图识别一次格子，返回格子记录；太小的不看，返回 None。"""
+    with Image.open(path) as im:
+        if min(im.size) < SEQ_MIN_SIDE:
+            return None
+        return record(path.stat().st_size, detect(im, name))
+
+
+def is_seq(name: str, saved: str | None) -> bool:
+    """按存下的格子记录，名字认不出种类的这张图算不算序列帧。"""
+    try:
+        grid = json.loads(saved or "{}").get("grid")
+    except ValueError:
+        return False
+    return bool(grid) and grid[3] >= SEQ_MIN_FRAMES and not _not_seq.search(name)
+
+
+def is_tv(saved: str | None) -> bool:
+    """按存下的格子记录，每帧是不是空洞电视的画面大小（可能整体缩小过）。"""
+    try:
+        grid = json.loads(saved or "{}").get("grid")
+    except ValueError:
+        return False
+    return bool(grid) and grid[0] <= TV[0] and abs(grid[1] * TV[0] - grid[0] * TV[1]) <= grid[0] * 2
+
+
+def manual(width: int, height: int, w: float, h: float, count: int = 0, flip: bool = False) -> Grid:
+    """按手动填写的每帧宽高排格子，count 为 0 表示放满；flip 表示从左下角往上排。"""
     w, h = min(max(1, w), width), min(max(1, h), height)
     cols = max(1, int(width / w + 0.01))
     most = cols * max(1, int(height / h + 0.01))
-    return Grid(w, h, cols, min(count or most, most))
+    return Grid(w, h, cols, min(count or most, most), flip)
 
 
 def default_fps(grid: Grid) -> int:
@@ -179,5 +231,12 @@ def split(im: Image.Image, grid: Grid, size: tuple[int, int] | None = None, step
     im = im.convert("RGBA").convert("RGBa")  # 先转好，不然每切一帧都要转一次整张图
     for i in range(0, grid.count, step):
         x, y = (i % grid.cols) * grid.w, (i // grid.cols) * grid.h
-        box = (x, y, min(x + grid.w, im.width), min(y + grid.h, im.height))
+        if grid.flip:
+            y = im.height - y - grid.h
+        box = (x, max(0, y), min(x + grid.w, im.width), min(y + grid.h, im.height))
+        if y < 0:  # 被切掉的上半截留空
+            frame = Image.new("RGBa", (round(grid.w), round(grid.h)))
+            frame.paste(im.crop(tuple(map(round, box))), (0, round(-y)))
+            yield frame.resize(size, Image.Resampling.BILINEAR).convert("RGBA")
+            continue
         yield im.resize(size, Image.Resampling.BILINEAR, box).convert("RGBA")
