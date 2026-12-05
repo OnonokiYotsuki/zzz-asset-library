@@ -102,6 +102,7 @@ export const IMAGE_TOPICS = [
   { value: 'dialog', label: '对话背景', hint: '按地点分开' },
   { value: 'scene', label: '场景', hint: '加载图、各时段的街区和关卡' },
   { value: 'role', label: '角色', hint: '立绘、头像、意象影画、NPC' },
+  { value: 'bubble', label: '气泡', hint: 'NPC 和任务头顶的标记' },
   { value: 'bangboo', label: '邦布' },
   { value: 'monster', label: '敌人' },
   { value: 'weapon', label: '音擎和驱动盘' },

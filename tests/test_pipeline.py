@@ -1102,4 +1102,5 @@ def test_bangboo_web_and_camp_icons():
 def test_npc_bubbles():
     from zzzlib import category
 
-    assert category.topic_of("IconNPCBubble14.png") == category.topic_of("IconNpcBubble_Inside01.png") == "role/NPC 气泡"
+    assert category.topic_of("IconNPCBubble14.png") == category.topic_of("IconNpcBubble_Inside01.png") == "bubble/NPC 气泡"
+    assert category.topic_of("IconMissionBubble31.png") == "bubble/任务气泡"
