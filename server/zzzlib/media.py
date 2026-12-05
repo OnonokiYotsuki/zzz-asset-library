@@ -100,7 +100,7 @@ def frame_grid(settings: Settings, db: Database, asset) -> frames.Grid | None:
 
 
 def save_frame_grid(db: Database, asset, grid: frames.Grid | None, manual: bool = False) -> None:
-    data = json.dumps({"size": asset["size"], "grid": grid, "manual": manual, "version": frames.VERSION})
+    data = frames.record(asset["size"], grid, manual)
     with db.write() as c:
         c.execute("UPDATE assets SET frames=? WHERE id=?", (data, asset["id"]))
 

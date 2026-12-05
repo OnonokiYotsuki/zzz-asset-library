@@ -4,7 +4,9 @@
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 from typing import NamedTuple
 
 from PIL import Image, ImageChops
@@ -159,6 +161,34 @@ def detect(im: Image.Image, name: str = "") -> Grid | None:
     while count > 1 and blank(count - 1):  # 末尾的空格子不算
         count -= 1
     return Grid(round(cw * s * 2) / 2, round(ch * s * 2) / 2, cols, count) if count > 1 else None
+
+
+# 名字认不出种类的图，看内容：切得出这么多帧才算序列帧。少于这个的多半是能平铺的地砖、几条鱼这种
+SEQ_MIN_FRAMES = 6
+SEQ_MIN_SIDE = 256  # 更小的不看
+_not_seq = re.compile(r"AnimationTexture|Font", re.I)  # 顶点动画数据、字体，看着像格子但不是动画
+
+
+def record(size: int, grid: Grid | None, manual: bool = False) -> str:
+    """存进数据库 assets.frames 的格子记录。size 是图片文件大小，图片更新后据此重新识别。"""
+    return json.dumps({"size": size, "grid": grid, "manual": manual, "version": VERSION})
+
+
+def sniff(path: Path, name: str) -> str | None:
+    """给名字认不出种类的图识别一次格子，返回格子记录；太小的不看，返回 None。"""
+    with Image.open(path) as im:
+        if min(im.size) < SEQ_MIN_SIDE:
+            return None
+        return record(path.stat().st_size, detect(im, name))
+
+
+def is_seq(name: str, saved: str | None) -> bool:
+    """按存下的格子记录，名字认不出种类的这张图算不算序列帧。"""
+    try:
+        grid = json.loads(saved or "{}").get("grid")
+    except ValueError:
+        return False
+    return bool(grid) and grid[3] >= SEQ_MIN_FRAMES and not _not_seq.search(name)
 
 
 def manual(width: int, height: int, w: float, h: float, count: int = 0) -> Grid:

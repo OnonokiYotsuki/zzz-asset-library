@@ -14,7 +14,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath
 
-from . import akpk, category, gamefs, models, usm, videos, voices
+from . import akpk, category, frames, gamefs, models, usm, videos, voices
 from .db import Database, get_db
 from .jobs import Job
 from .settings import Settings
@@ -249,6 +249,11 @@ def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, sr
     sprites |= category.sprite_names((folder, name) for folder, name, _p in produced)
     for folder, name, p in produced:
         cat = category.classify(folder, name, sprites)
+        sniffed = None
+        if cat == "other":  # 名字认不出的，看内容是不是序列帧
+            sniffed = frames.sniff(p, name)
+            if frames.is_seq(name, sniffed):
+                cat = "seq"
         if category.unit_of(name, cat) not in want:
             continue
         dest_rel = f"{folder}/{name}" if folder else name
@@ -256,10 +261,10 @@ def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, sr
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(p), str(dest))
         w, h = _image_size(dest)
-        rows.append((dest_rel, folder, name, dest.stat().st_size, w, h, cat))
+        rows.append((dest_rel, folder, name, dest.stat().st_size, w, h, cat, sniffed))
 
     with db.write() as c:
-        for dest_rel, folder, name, size, w, h, cat in rows:
+        for dest_rel, folder, name, size, w, h, cat, sniffed in rows:
             uid = f"image:{dest_rel}"
             uids.append(uid)
             res = upsert_asset(
@@ -281,6 +286,10 @@ def process_block(job: Job, settings: Settings, db: Database, data_dir: Path, sr
                 ("size", "width", "height"),
             )
             counts[res] += 1
+            if sniffed:  # 手动调过的格子不动
+                c.execute(
+                    "UPDATE assets SET frames=? WHERE uid=? AND COALESCE(json_extract(frames, '$.manual'), 0)=0", (sniffed, uid)
+                )
         # 这个文件以前产出过、这次没有的素材 → 标记为已移除（这次没导出的种类不算）
         old = c.execute("SELECT id, uid, name, category FROM assets WHERE source_id=? AND removed=0", (src["id"],)).fetchall()
         keep = set(uids)
@@ -356,9 +365,44 @@ def run_images(job: Job, settings: Settings, db: Database, data_dir: Path, versi
     try:
         job.check()
         stats["removed"] += mark_orphans_removed(db, "image", selected)
+        sniff_others(job, settings, db)
     finally:  # 中途取消时，已经解出来的图片也要归类
         category.regroup(db)
     shutil.rmtree(settings.library_path / "staging", ignore_errors=True)
+
+
+def sniff_others(job: Job, settings: Settings, db: Database) -> None:
+    """以前解出来、名字认不出种类的图，补看一次是不是序列帧。看过的会记下来，不再看。"""
+    todo = db.query(
+        "SELECT id, name, file FROM assets WHERE kind='image' AND removed=0 AND category='other' AND frames IS NULL"
+        " AND width>=? AND height>=?",
+        (frames.SEQ_MIN_SIDE, frames.SEQ_MIN_SIDE),
+    )
+    if not todo:
+        return
+    job.set_phase(f"从其他图片里找序列帧：{len(todo)} 张", len(todo))
+    assets_dir = settings.library_path / "assets"
+
+    def work(r):
+        if job.cancel_event.is_set():
+            return r, None
+        try:
+            return r, frames.sniff(assets_dir / r["file"], r["name"])
+        except Exception:  # noqa: BLE001  文件丢了、读不了的先跳过，下次再看
+            return r, None
+
+    found = 0
+    with ThreadPoolExecutor(max_workers=settings.workers) as pool:
+        for r, saved in pool.map(work, todo):
+            job.step(r["name"])
+            if not saved:
+                continue
+            seq = frames.is_seq(r["name"], saved)
+            found += seq
+            with db.write() as c:
+                c.execute("UPDATE assets SET frames=?, category=? WHERE id=?", (saved, "seq" if seq else "other", r["id"]))
+    job.info(f"在其他图片里找到 {found} 张序列帧")
+    job.check()
 
 
 # 能清理的图片：游戏里还有（可以再解包），也没收藏

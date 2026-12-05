@@ -743,6 +743,58 @@ def test_frames(env, monkeypatch):
     assert "ffmpeg" in c.get(url + "/video?fps=15").json()["detail"]
 
 
+def _sheet(path: Path, count: int, size=(1024, 512)):
+    """count 帧的序列帧：每格 128×128，一个黄点每帧往右挪一点。"""
+    from PIL import Image, ImageDraw
+
+    im = Image.new("RGBA", size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for i in range(count):
+        x, y = (i % 8) * 128, (i // 8) * 128
+        d.rectangle([x + 20, y + 20, x + 108, y + 108], fill=(40, 90, 200, 255))
+        d.ellipse([x + 30 + i * 4, y + 40, x + 60 + i * 4, y + 70], fill=(250, 220, 40, 255))
+    im.save(path)
+    return path
+
+
+def test_sniff_sequences(tmp_path):
+    """名字认不出种类的图，看内容判断是不是序列帧；帧太少、太小、顶点动画数据都不算。"""
+    from zzzlib import frames
+
+    many = frames.sniff(_sheet(tmp_path / "a.png", 14), "ItemBubble_GachaTicket1.png")
+    assert json.loads(many)["grid"][3] == 14 and frames.is_seq("ItemBubble_GachaTicket1.png", many)
+    few = frames.sniff(_sheet(tmp_path / "b.png", 4), "Fish_Shell.png")
+    assert not frames.is_seq("Fish_Shell.png", few)
+    assert not frames.is_seq("NPC_Male_Size03_AnimationTexture.png", many)
+    assert frames.sniff(_sheet(tmp_path / "c.png", 2, (256, 128)), "Small.png") is None
+    assert not frames.is_seq("x.png", None) and not frames.is_seq("x.png", "坏的")
+
+
+def test_sniffed_sequence_survives_rebuild(env):
+    """看内容认出的序列帧，规则变化重新分类时还是序列帧；解包时选了序列帧就要全部导出才看得到它们。"""
+    from zzzlib import category, frames
+    from zzzlib.db import Database
+
+    tmp, _settings = env
+    db = Database(tmp / "lib" / "library.db")
+    seq = frames.record(1, frames.Grid(128, 128, 8, 14))
+    with db.write() as c:
+        src = c.execute("INSERT INTO sources(key, kind, location, size, fingerprint) VALUES ('1.blk', 'blk', 'x', 1, 'f')").lastrowid
+        for i, (name, saved) in enumerate([("ItemBubble_IconCoin.png", seq), ("Tex.png", frames.record(1, None))]):
+            c.execute(
+                "INSERT INTO assets(kind, uid, name, folder, source_id, category, frames) VALUES ('image', ?, ?, 'x/Texture2D/1', "
+                + str(src) + ", 'other', ?)",
+                (f"image:{i}", name, saved),
+            )
+        c.execute("DELETE FROM meta WHERE key='category_rules'")
+    category.rebuild(db)
+    assert {r["name"]: r["category"] for r in db.query("SELECT name, category FROM assets")} == {
+        "ItemBubble_IconCoin.png": "seq", "Tex.png": "other",
+    }
+    assert category.texture_name_filters(frozenset({"seq/其他"}), set()) is None
+    assert category.texture_name_filters(frozenset({"ui/story"}), set()) is not None
+
+
 def test_mindscape_groups():
     from zzzlib.category import find_groups
 

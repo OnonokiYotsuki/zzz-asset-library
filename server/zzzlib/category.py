@@ -13,6 +13,7 @@ import re
 from collections import defaultdict
 from pathlib import PurePosixPath
 
+from . import frames
 from .items import item_name
 from .roles import role_of
 
@@ -320,7 +321,7 @@ def texture_name_filters(want: frozenset[str], sprites: set[str]) -> list[str] |
     for cat, units in UNITS.items():
         if units[-1] not in want:  # 没选“其他”，直接用小类的规则
             rules += [rx.pattern for topic, rx in TOPIC_RULES[cat] if f"{cat}/{topic.split('/')[0]}" in want]
-        elif cat == "other":
+        elif cat in ("other", "seq"):  # 名字认不出的序列帧也在“序列帧 / 其他”里，要看了内容才知道
             return None
         else:
             rules += [rx for c, rx in NAME_RULES if c == cat]
@@ -338,13 +339,15 @@ def rebuild(db) -> None:
     if row and row["value"] == RULES_VERSION:
         return
     by_source: dict = {}
-    for r in db.query("SELECT id, name, folder, source_id, category FROM assets WHERE kind='image'"):
+    for r in db.query("SELECT id, name, folder, source_id, category, frames FROM assets WHERE kind='image'"):
         by_source.setdefault(r["source_id"], []).append(r)
     changes = []
     for rows in by_source.values():
         sprites = sprite_names((r["folder"], r["name"]) for r in rows)
         for r in rows:
             cat = classify(r["folder"], r["name"], sprites)
+            if cat == "other" and frames.is_seq(r["name"], r["frames"]):  # 解包时看内容认出的序列帧
+                cat = "seq"
             if cat != r["category"]:
                 changes.append((cat, r["id"]))
     with db.write() as c:
