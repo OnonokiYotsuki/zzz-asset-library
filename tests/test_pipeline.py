@@ -1088,3 +1088,12 @@ def test_relic_sequences():
     for name in ("AbyssS2_Relic_001.png", "AbyssS2_Relic_Kafka1.png", "Zenkov_Relic_004.png", "Coop_Relic_002.png"):
         assert category.classify("x", name, set()) == "seq"
         assert category.topic_of(name, "seq") == "遗物"
+
+
+def test_bangboo_web_and_camp_icons():
+    from zzzlib import category
+
+    assert category.topic_of("BangbooMicroWebRoleCircle3129.png") == "bangboo/头像"
+    assert category.topic_of("BangbooMicroWebRole3129.png") == "bangboo/照片"
+    assert category.topic_of("BangbooMicroWebRoleBg02.png") == "misc"
+    assert category.topic_of("IconCampE.S.D.png") == "role/阵营图标"
