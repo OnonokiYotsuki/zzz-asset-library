@@ -32,7 +32,8 @@ function go(e) {
 
 <style scoped>
 .tile { position: relative; flex: none; }
-.main { position: relative; display: grid; place-items: center; width: 100%; height: var(--h); overflow: hidden; border-radius: 14px; background: #d9d9d9; }
+/* 行列定死成整格大小，竖长的图才会缩进格子里，不会按自己的比例撑高被裁掉 */
+.main { position: relative; display: grid; grid-template: 100% / 100%; place-items: center; width: 100%; height: var(--h); overflow: hidden; border-radius: 14px; background: #d9d9d9; }
 .main::after { content: ""; position: absolute; inset: 0; border-radius: inherit; transition: box-shadow .12s; }
 .tile:hover .main::after { box-shadow: inset 0 0 0 3px #111; }
 .tile.on .main::after { box-shadow: inset 0 0 0 5px var(--lime), inset 0 0 0 7px #111; }

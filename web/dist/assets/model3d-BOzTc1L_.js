@@ -1,4 +1,4 @@
-import{a as zo}from"./index-Bon4hyTj.js";/**
+import{a as zo}from"./index-DufnIg1W.js";/**
  * @license
  * Copyright 2010-2026 Three.js Authors
  * SPDX-License-Identifier: MIT
