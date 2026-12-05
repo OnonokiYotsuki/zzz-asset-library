@@ -27,6 +27,17 @@ export const Ico = ({ i, s = 18 }) => h('svg', { class: 'ico', viewBox: '0 0 24 
     : { d: LINES[i], fill: 'none', stroke: 'currentColor', 'stroke-width': i === 'more' ? 4 : 2.4, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }))
 Ico.props = ['i', 's']
 
+// 系统设了“减少动态效果”时直接到终点
+export const move = (el, frames, duration) => el.animate(frames, {
+  duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : duration, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'forwards',
+})
+// 大图摆到列表里小图的位置上，要用的 transform
+export function seat(plate, spot) {
+  const b = plate.parentElement.getBoundingClientRect()
+  const off = (v) => `calc(-50% + ${v}px)`
+  return `translate(${off(spot.x - b.left - b.width / 2)}, ${off(spot.y - b.top - b.height / 2)}) scale(${spot.w / plate.offsetWidth})`
+}
+
 // 官网那种圆角斜切色块：给出顶点，按实际尺寸画
 function roundPoly(pts, r) {
   return pts.map((p, i) => {

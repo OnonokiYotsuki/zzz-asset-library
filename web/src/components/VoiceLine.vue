@@ -40,6 +40,7 @@ small { flex: none; max-width: 11em; color: var(--text-dim); }
 .act { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 15px; opacity: .4; }
 .act:hover { opacity: 1; }
 .act[aria-pressed=true] { opacity: 1; background: var(--lime); }
+.act:last-child[aria-pressed=true] .ico { animation: pop .2s; }
 @media (max-width: 700px) {
   .line { gap: 5px; }
   small { display: none; }

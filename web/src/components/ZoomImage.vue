@@ -3,22 +3,22 @@
     ref="box" class="zoomer" :class="{ zoomed: zoom }"
     @wheel.prevent="onWheel" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="drag = null"
   >
-    <span class="plate" :style="style"><img v-tone :src="src" :alt="asset.name" draggable="false" /></span>
+    <span ref="plate" class="plate" :style="style"><img v-tone :src="src" :alt="asset.name" draggable="false" /></span>
     <button v-if="zoom" class="pct" title="恢复到合适大小" @pointerdown.stop @click="zoom = null">{{ Math.round(zoom.k * 100) }}%</button>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { fileUrl, thumbUrl } from '../api'
-import { vTone } from '../ui'
+import { move, seat, vTone } from '../ui'
 
-const props = defineProps({ asset: Object })
+const props = defineProps({ asset: Object, from: Object }) // from 是列表里那张小图的位置，从那里放大出来
 const emit = defineEmits(['close', 'step'])
 const { width: w, height: h } = props.asset
 
 // 先显示缩略图，原图加载好再换上
-const src = ref(thumbUrl(props.asset))
+const src = ref(props.from?.src || thumbUrl(props.asset))
 const full = new Image()
 full.onload = () => { src.value = full.src }
 full.src = fileUrl(props.asset.id)
@@ -71,9 +71,16 @@ function onUp(e) {
   else zoomTo(fit.value < 0.8 ? 1 : fit.value * 2.5, e)
 }
 
-let observer
+const plate = ref(null)
+let observer, from = props.from
 onMounted(() => {
-  observer = new ResizeObserver(([e]) => { area.value = e.contentRect; if (zoom.value) place(zoom.value.k, zoom.value.x, zoom.value.y) })
+  observer = new ResizeObserver(([e]) => {
+    area.value = e.contentRect; if (zoom.value) place(zoom.value.k, zoom.value.x, zoom.value.y)
+    if (from) nextTick(() => {
+      if (from && plate.value?.offsetWidth) move(plate.value, [{ transform: seat(plate.value, from), offset: 0 }], 260).onfinish = (e) => e.target.cancel()
+      from = null
+    })
+  })
   observer.observe(box.value)
 })
 onUnmounted(() => observer.disconnect())

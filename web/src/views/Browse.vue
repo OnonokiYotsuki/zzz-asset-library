@@ -1,17 +1,18 @@
 <template>
   <div class="browse" :class="{ flat: !who }">
-    <section v-if="who" class="stage">
+    <section v-if="who" class="stage" :style="{ '--d': side }">
       <cut :pts="(w, h) => [[-60, -60], [w + 60, -60], [w + 60, h * 0.2], [w * 0.34, h * 0.74], [w + 60, h * 0.74], [w + 60, h + 60], [-60, h + 60], [-60, h * 0.72], [w * 0.62, h * 0.2], [-60, h * 0.2]]" :r="34" />
-      <div class="who"><p>{{ [who.element, who.job, who.rank].filter(Boolean).join(' / ') }}</p><h1>{{ who.name }}</h1></div>
-      <img v-if="portraits[who.id]" :key="who.id" class="art" :src="fileUrl(portraits[who.id].id)" alt="" />
+      <i :key="who.id" class="sweep" />
+      <div :key="`n${who.id}`" class="who"><p>{{ [who.element, who.job, who.rank].filter(Boolean).join(' / ') }}</p><h1>{{ who.name }}</h1></div>
+      <transition name="art"><img v-if="portraits[who.id]" :key="who.id" class="art" :src="fileUrl(portraits[who.id].id)" alt="" @load="$event.target.classList.add('in')" /></transition>
       <div class="near">
-        <router-link class="btn" :to="`/cast/${near(-1).id}`"><ico i="left" :s="16" /> {{ near(-1).name }}</router-link>
-        <router-link class="btn" :to="`/cast/${near(1).id}`">{{ near(1).name }} <ico i="right" :s="16" /></router-link>
+        <router-link class="btn" :to="`/cast/${near(-1).id}`" @click="side = -1"><ico i="left" :s="16" /> {{ near(-1).name }}</router-link>
+        <router-link class="btn" :to="`/cast/${near(1).id}`" @click="side = 1">{{ near(1).name }} <ico i="right" :s="16" /></router-link>
       </div>
     </section>
 
     <section ref="box" class="shelves" @scroll.passive="onScroll">
-      <div ref="panel">
+      <div ref="panel" class="fade" :class="{ old: building }">
         <nav v-if="groups.length" class="groups" aria-label="分类"><router-link v-for="g in groups" :key="g.id" :to="g.missing ? '/unpack' : link(g)" :class="{ missing: g.missing }" :aria-current="g === group || null" :title="g.missing ? MISSING : g.hint">{{ g.name }}</router-link></nav>
         <nav v-if="group?.secs.length" class="subs" aria-label="子分类">
           <div class="sec"><router-link :to="link(group)" :aria-current="!topic || null">全部</router-link></div>
@@ -25,7 +26,7 @@
 
       <div v-if="group" class="body">
         <header class="bar" :class="{ stuck }">
-          <h2 class="ellipsis">{{ heading }}</h2><b>{{ num(total) }}</b>
+          <h2 class="ellipsis">{{ heading }}</h2><b class="fade" :class="{ old: waiting }">{{ num(total) }}</b>
           <div>
             <button v-if="stuck" class="plain" @click="box.scrollTop = 0">选分类</button>
             <template v-if="order.length">
@@ -41,8 +42,10 @@
           <button v-for="c in chips" :key="c.key" :title="`去掉“${c.label}”`" @click="setQuery({ [c.key]: undefined })">{{ c.label }} <ico i="x" :s="12" /></button>
         </div>
 
-        <div v-if="group.q.kind === 'audio' && items.length" class="lines" :class="{ old: loading }"><voice-line v-for="a in items" :key="a.id" :a="a" :list="items" @open="open" /></div>
-        <rows v-else :class="{ old: loading }" :items="items" @open="open" />
+        <div class="fade" :class="{ old: waiting }">
+          <div v-if="items[0]?.kind === 'audio'" class="lines"><voice-line v-for="a in items" :key="a.id" :a="a" :list="items" @open="open" /></div>
+          <rows v-else :items="items" @open="open" />
+        </div>
         <div v-if="!loading && !items.length" class="none">
           <p>{{ error || '没有符合条件的素材' }}</p>
           <button v-if="error" class="btn" @click="reload()">再试一次</button>
@@ -95,6 +98,11 @@ const building = ref(false)
 const role = ref('')
 const who = computed(() => roleOf(role.value))
 const near = (d) => roles.value[(roles.value.indexOf(who.value) + d + roles.value.length) % roles.value.length]
+const side = ref(1) // 新角色从哪边进来
+// 前后两个角色的立绘先加载好，切过去不用等
+watch([who, portraits], () => {
+  for (const d of who.value ? [1, -1] : []) if (portraits.value[near(d).id]) new Image().src = fileUrl(portraits.value[near(d).id].id)
+})
 const link = (g, t) => ({
   name: role.value ? 'role' : 'kind',
   params: { ...(role.value ? { role: role.value } : { kind: g.q.kind }), group: g.id, topic: t || '' },
@@ -150,7 +158,8 @@ let shown = '' // 列表里是哪些条件的结果
 let shownPage = 0
 let pending // 正在加载的那一页
 let ticket = 0
-async function apply() {
+function clear() { groups.value = []; group.value = null; items.value = []; total.value = 0 }
+async function apply(back) {
   const { kind = '', role: id = '', group: g, topic: t = '' } = route.params
   if (!active || (!kind && !id)) return
   const mine = ++ticket
@@ -158,7 +167,8 @@ async function apply() {
   if (built !== key) {
     const same = built.startsWith([kind, id, ''].join())
     building.value = true
-    if (!same) { groups.value = []; group.value = null; items.value = [] }
+    // 换角色或换标签页时先留着原来的，免得闪一下空白；从别的页面过来就不留
+    if (!same && (back || !role.value !== !id)) clear()
     role.value = id
     error.value = ''
     built = shown = ''
@@ -170,6 +180,7 @@ async function apply() {
       built = key
     } catch (e) {
       if (mine !== ticket) return
+      if (!same) clear()
       error.value = '加载失败：' + e.message
     }
     building.value = false
@@ -180,10 +191,9 @@ async function apply() {
   if (!group.value) return
   const now = JSON.stringify([query(), sort.value])
   if (now === shown && page.value === shownPage) return pending
-  const turned = now === shown
   shown = now
   shownPage = page.value
-  pending = reload(turned)
+  pending = reload()
   await pending
 }
 function query() {
@@ -203,12 +213,13 @@ const chips = computed(() => {
 })
 // 换了排序或合并方式，从第一页看起
 watch([merge, sort], () => { if (active && route.query.page) router.replace(atPage(1)) })
-watch(() => [route.fullPath, merge.value, sort.value], apply)
+watch(() => [route.fullPath, merge.value, sort.value], () => apply())
 
 // ---- 列表
 const items = ref([])
 const total = ref(0)
 const loading = ref(false)
+const waiting = computed(() => building.value || loading.value)
 const error = ref('')
 const pickingAll = ref(false)
 const page = computed(() => Math.max(1, Math.floor(Number(route.query.page)) || 1))
@@ -218,22 +229,22 @@ const load = () => api.get('/api/assets', { ...query(), sort: sort.value, offset
 let token = 0
 // 从列表开头看起；往下翻过之后，分类留在上面不露出来
 const toStart = () => nextTick(() => { if (box.value) box.value.scrollTop = Math.min(box.value.scrollTop, panel.value.offsetHeight) })
-async function reload(turned) {
+async function reload() {
   const mine = ++token
   error.value = ''
   loading.value = true
-  // 翻页时先留着上一页，免得闪一下
-  if (!turned) { items.value = []; total.value = 0; toStart() }
+  // 新的到了再换掉旧的，免得闪一下空白
   try {
     const r = await load()
     if (mine !== token) return
     items.value = r.items
     total.value = r.total
-    if (turned) toStart()
+    toStart()
     if (page.value > Math.max(1, pages.value)) router.replace(atPage(pages.value)) // 条数变少了，这一页已经没有了
   } catch (e) {
     if (mine !== token) return
     items.value = []
+    total.value = 0
     error.value = '加载失败：' + e.message
   } finally {
     if (mine === token) loading.value = false
@@ -290,7 +301,7 @@ onBeforeRouteLeave(() => { top = box.value?.scrollTop || 0 })
 onActivated(async () => {
   active = true
   const before = shown, at = shownPage
-  await apply()
+  await apply(true)
   if (before && shown === before && shownPage === at && box.value) box.value.scrollTop = top
 })
 onDeactivated(() => { active = false; filtering.value = false })
@@ -299,7 +310,7 @@ function onKey(e) {
   if (!active || view.value || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
   if (document.querySelector('[aria-modal=true]') || e.target.closest?.('input, textarea, [contenteditable], [role=dialog], [role=menu]')) return
   const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
-  if (d && order.value.length) { e.preventDefault(); turn(d) }
+  if (d && order.value.length && !building.value) { e.preventDefault(); turn(d) }
 }
 onMounted(() => addEventListener('keydown', onKey))
 const offJob = inject('onJobFinished')((j) => {
@@ -313,6 +324,18 @@ onUnmounted(() => { removeEventListener('keydown', onKey); offJob() })
 .browse.flat { grid-template-columns: minmax(0, 1fr); }
 .stage { position: relative; overflow: hidden; background: var(--hatch); }
 .art { position: absolute; left: -4%; top: 118px; width: 108%; max-width: none; height: calc(100% - 100px); object-fit: contain; object-position: center bottom; }
+/* 换角色：黄绿斜块扫过，立绘滑进来，名字跟上 */
+.art:not(.in) { opacity: 0; }
+.in { animation: slide .3s cubic-bezier(.2, .8, .2, 1) both; }
+.art-leave-active { animation: leave .14s ease-in both; }
+.sweep { position: absolute; inset: -5% 20%; z-index: 1; opacity: 0; background: var(--lime); pointer-events: none; animation: sweep .38s cubic-bezier(.4, .1, .3, 1); }
+.who { animation: slide .26s .08s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes slide { from { opacity: 0; translate: calc(var(--d) * 70px) 0; } }
+@keyframes leave { to { opacity: 0; translate: calc(var(--d) * -70px) 0; } }
+@keyframes sweep {
+  from { opacity: 1; transform: translateX(calc(var(--d) * 190%)) skewX(-17deg); }
+  to { opacity: 1; transform: translateX(calc(var(--d) * -190%)) skewX(-17deg); }
+}
 .who { position: absolute; left: 28px; top: 60px; right: 20px; z-index: 2; }
 .who h1 { font-size: 46px; }
 .who p { font-size: 16px; font-weight: 900; }
@@ -347,7 +370,8 @@ onUnmounted(() => { removeEventListener('keydown', onKey); offJob() })
 .chips button:hover { background: #444; }
 .lines { padding: 8px; border-radius: 20px; background: #fff; }
 .none .btn { margin-top: 16px; font-size: 14px; text-decoration: none; }
-.old { opacity: .4; }
+.fade { transition: opacity .16s; }
+.old { opacity: .4; pointer-events: none; }
 .pages { display: grid; place-items: center; min-height: 50px; padding-top: 18px; font-weight: 800; }
 .pages .n-pagination { flex-wrap: wrap; justify-content: center; gap: 4px 0; }
 @media (max-width: 1000px) {

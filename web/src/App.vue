@@ -22,7 +22,7 @@
           </router-view>
         </main>
         <tray />
-        <viewer v-if="view" />
+        <transition :duration="260"><viewer v-if="view" /></transition>
         <finder v-model:show="finding" />
       </div>
     </n-message-provider>

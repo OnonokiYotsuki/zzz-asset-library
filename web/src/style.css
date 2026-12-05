@@ -27,6 +27,9 @@ kbd { font: 700 11px/1 inherit; font-size: 11px; line-height: 1; padding: 3px 5p
 .none { padding: 80px 16px; text-align: center; font-size: 17px; font-weight: 800; }
 .none a { text-decoration: underline; }
 
+/* 选中时勾号弹一下 */
+@keyframes pop { from { scale: .3; } 60% { scale: 1.35; } }
+
 /* 官网的双圈胶囊按钮 */
 .btn {
   flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; padding: 0 16px; border-radius: 18px;

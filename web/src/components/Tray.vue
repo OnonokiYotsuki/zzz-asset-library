@@ -1,6 +1,6 @@
 <template>
-  <div v-if="picked.size && !view" class="tray" role="region" aria-label="选中的素材">
-    <b>{{ num(picked.size) }}</b>
+  <transition><div v-if="picked.size && !view" class="tray" role="region" aria-label="选中的素材">
+    <b :key="picked.size">{{ num(picked.size) }}</b>
     <div class="pics">
       <template v-for="a in last" :key="a.id">
         <img v-if="a.kind === 'image'" :src="thumbUrl(a)" alt="" />
@@ -10,7 +10,7 @@
     <button class="btn" @click="clearPicked">清空</button>
     <n-dropdown trigger="click" placement="top" :options="actions" @select="run"><button class="btn" aria-label="更多操作"><ico i="more" /></button></n-dropdown>
     <button class="btn lime" :disabled="busy" @click="toFolder"><ico i="down" :s="16" /> {{ busy ? '导出中' : '导出' }}</button>
-  </div>
+  </div></transition>
 
   <n-modal v-model:show="tagging" preset="card" title="给选中素材打标签" style="width: 420px">
     <n-select v-model:value="names" multiple filterable tag :options="tags.map((t) => ({ label: t.name, value: t.name }))" placeholder="选择已有标签，或输入新标签后回车" />
@@ -88,7 +88,10 @@ async function toZip() {
 
 <style scoped>
 .tray { position: fixed; left: 50%; bottom: 22px; z-index: 40; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 24px; border-radius: 34px; background: #000; color: #fff; box-shadow: 0 0 0 3px #000, 0 0 0 5px #8d8d8d; white-space: nowrap; }
-.tray > b { font: 34px/1 var(--num); color: var(--lime); }
+.v-enter-active, .v-leave-active { transition: translate .22s cubic-bezier(.2, .8, .2, 1); }
+.v-enter-from, .v-leave-to { translate: 0 calc(100% + 30px); }
+.tray > b { font: 34px/1 var(--num); color: var(--lime); animation: bump .18s; }
+@keyframes bump { from { scale: 1.35; } }
 .pics { display: flex; margin-right: 4px; }
 .pics > * { flex: none; width: 44px; height: 44px; margin-left: -14px; border: 2px solid #000; border-radius: 12px; background: #555; }
 .pics > :first-child { margin-left: 0; }

@@ -4,7 +4,7 @@
       <template v-if="a">
         <frame-player v-if="a.category === 'seq' && !sheet" ref="player" :key="a.id" :asset="a" @info="(v) => (anim = v)" @edited="refresh" />
         <model-viewer v-else-if="in3d" :key="`3d${a.id}`" :asset-id="a.id" />
-        <zoom-image v-else-if="a.kind === 'image'" :key="a.id" :asset="a" @close="close" @step="step" />
+        <zoom-image v-else-if="a.kind === 'image'" :key="a.id" :asset="a" :from="a.id === first.id ? from : null" @close="close" @step="step" />
         <video-player v-else-if="a.kind === 'video' && a.video_playable" :key="`v${a.id}`" ref="player" :asset="a" />
         <p v-else-if="a.kind === 'video'" class="why">游戏视频是加密的。到 <router-link to="/settings">设置</router-link> 里安装 hoyo-usm 后就能在这里直接播放、导出 mp4；现在可以先下载原始 .usm。</p>
         <div v-else class="voice">
@@ -74,7 +74,7 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } fr
 import { NInput, NSelect } from 'naive-ui'
 import { api, fileUrl, formatDuration, formatSize, IMAGE_CATEGORIES, seqFormat, thumbUrl, titleOf, topicLabel } from '../api'
 import { decoding, loadTags, merge, msg, pick, picked, playing, tags, togglePlay, view } from '../store'
-import { Ico, vTone } from '../ui'
+import { Ico, move, seat, vTone } from '../ui'
 import FramePlayer from './FramePlayer.vue'
 import VideoPlayer from './VideoPlayer.vue'
 import VideoThumb from './VideoThumb.vue'
@@ -258,19 +258,41 @@ function onKey(e) {
 const back = document.activeElement
 const first = card.value
 let seen = first
-watch(card, (v) => { if (v) seen = v })
-onMounted(() => { root.value.focus({ preventScroll: true }); addEventListener('keydown', onKey, true) })
+// 普通图片在列表里的位置。看不见的不算
+function spot(x) {
+  const img = x.kind === 'image' && x.category !== 'seq' && !x.model && document.querySelector(`.shelves [data-id="${x.id}"] .main img`)
+  const b = img && img.getBoundingClientRect()
+  if (!b?.width || b.bottom < 58 || b.top > innerHeight) return null
+  return { x: b.left + b.width / 2, y: b.top + b.height / 2, w: x.width * Math.min(b.width / x.width, b.height / x.height), src: img.currentSrc }
+}
+let from = spot(first)
+watch(card, (v) => { from = null; if (v) seen = v })
+let el
+onMounted(() => { el = root.value; el.focus({ preventScroll: true }); addEventListener('keydown', onKey, true) })
 onUnmounted(() => {
   removeEventListener('keydown', onKey, true)
   // 列表停在刚看到的那一个
   const tile = seen !== first && document.querySelector(`.shelves [data-id="${seen.id}"]`)
   tile?.scrollIntoView?.({ block: 'center' })
   ;((tile && tile.querySelector('button')) || back)?.focus?.({ preventScroll: true })
+  // 图片缩回列表里的位置，其他的淡出
+  const plate = el.querySelector('.plate'), to = plate && spot(seen)
+  if (to) move(plate, { transform: seat(plate, to) }, 240)
+  else move(el.querySelector('.stage'), { opacity: 0 }, 160)
 })
 </script>
 
 <style scoped>
-.viewer { --side: 152px; position: fixed; inset: 0; z-index: 60; display: grid; grid: minmax(0, 1fr) auto / minmax(0, 1fr) 360px; outline: none; box-shadow: none; background: var(--hatch); color: #fff; }
+.viewer { --side: 152px; position: fixed; inset: 0; z-index: 60; display: grid; grid: minmax(0, 1fr) auto / minmax(0, 1fr) 360px; outline: none; box-shadow: none; color: #fff; }
+.viewer::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--hatch); }
+/* 打开和关闭：底色淡入淡出，信息栏和胶片条从边上进出，图片盖在它们上面飞 */
+.v-leave-active { pointer-events: none; }
+.v-enter-active::before, .v-leave-active::before, :is(.v-enter-active, .v-leave-active) :is(.head, .nav) { transition: opacity .14s; }
+:is(.v-enter-active, .v-leave-active) :is(aside, .strip) { transition: translate .24s cubic-bezier(.2, .8, .2, 1); }
+:is(.v-enter-active, .v-leave-active) :is(.stage, .zoomer) { z-index: 2; overflow: visible; }
+.v-enter-from::before, .v-leave-to::before, :is(.v-enter-from, .v-leave-to) :is(.head, .nav) { opacity: 0; }
+:is(.v-enter-from, .v-leave-to) aside { translate: 100% 0; }
+:is(.v-enter-from, .v-leave-to) .strip { translate: 0 100%; }
 .viewer.bare { grid-template-columns: minmax(0, 1fr); }
 .stage { position: relative; display: grid; place-items: center; overflow: hidden; container-type: size; }
 .stage > div:not(.zoomer) { width: calc(100% - 152px); height: calc(100% - 48px); }

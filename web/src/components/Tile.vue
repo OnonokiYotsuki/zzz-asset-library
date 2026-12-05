@@ -33,7 +33,7 @@ function go(e) {
 <style scoped>
 .tile { position: relative; flex: none; }
 .main { position: relative; display: grid; place-items: center; width: 100%; height: var(--h); overflow: hidden; border-radius: 14px; background: #d9d9d9; }
-.main::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.main::after { content: ""; position: absolute; inset: 0; border-radius: inherit; transition: box-shadow .12s; }
 .tile:hover .main::after { box-shadow: inset 0 0 0 3px #111; }
 .tile.on .main::after { box-shadow: inset 0 0 0 5px var(--lime), inset 0 0 0 7px #111; }
 .main :deep(img) { width: 100%; height: 100%; object-fit: contain; }
@@ -49,6 +49,7 @@ function go(e) {
 .tile:hover .mark, .tile:focus-within .mark, .mark[aria-pressed=true] { opacity: 1; }
 .mark:hover { background: #444; }
 .pick[aria-pressed=true] { background: var(--lime); color: #111; }
+.pick[aria-pressed=true] .ico { animation: pop .2s; }
 .fav[aria-pressed=true] { color: var(--lime); }
 .sizes { position: absolute; right: 8px; top: calc(var(--h) - 30px); min-width: 24px; padding: 3px 7px; border-radius: 12px; background: #111; color: #fff; font: 13px/1.2 var(--num); text-align: center; }
 figcaption { display: flex; align-items: center; gap: 5px; height: 26px; padding: 3px 3px 0; font-size: 13px; }
