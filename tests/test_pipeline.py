@@ -1080,3 +1080,11 @@ def test_minigame_sequences():
     db = Db()
     category.regroup(db)
     assert {r[-1]: r[0] for r in db.changes} == {1: "小游戏", 2: "小游戏", 3: "其他"}
+
+
+def test_relic_sequences():
+    from zzzlib import category
+
+    for name in ("AbyssS2_Relic_001.png", "AbyssS2_Relic_Kafka1.png", "Zenkov_Relic_004.png", "Coop_Relic_002.png"):
+        assert category.classify("x", name, set()) == "seq"
+        assert category.topic_of(name, "seq") == "遗物"
