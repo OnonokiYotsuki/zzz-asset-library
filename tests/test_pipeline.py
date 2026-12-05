@@ -1034,3 +1034,49 @@ def test_tv_sized_sequences_go_to_hollow_tv():
     assert category.topic_of("Devilboo_Down.png", "seq", frames.record(1, frames.Grid(256, 256, 4, 16))) == "其他"
     assert category.topic_of("Devilboo_Down.png", "seq") == "其他"
     assert category.topic_of("Gacha_Foo.png", "seq", tv) == "抽卡"  # 名字认得出的按名字
+
+
+def test_minigame_sequences():
+    """小游戏：名字里的帧数后面还有后缀或空格；同一来源文件里名字认不出的序列帧也算小游戏。"""
+    from PIL import Image
+    from zzzlib import category, frames
+
+    assert category.classify("x", "vehicle_5_move_size_256_256_8f_back.png", set()) == "seq"
+    assert category.topic_of("vehicle_4_move_size_256_256_16f .png", "seq") == "小游戏"
+    assert category.topic_of("Bullet_Common8_Loop.png", "seq") == category.topic_of("BOSS_1_END.png", "seq") == "小游戏"
+    assert frames.detect(Image.new("RGBA", (1024, 512)), "vehicle_5_move_size_256_256_8f_back.png") == (256, 256, 4, 8, False)
+
+    class Db:
+        rows = [
+            {"id": 1, "name": "vehicle_1_idle_size_256_256_4f_back.png", "source_id": 7},
+            {"id": 2, "name": "MineBoom.png", "source_id": 7},
+            {"id": 3, "name": "MineBoom.png", "source_id": 8},
+        ]
+        rows = [{"folder": "f", "width": 1, "height": 1, "size": 1, "category": "seq", "topic": None, "role": None,
+                 "title": None, "group_id": None, "frames": None, **r} for r in rows]
+        path = Path("nowhere/library.db")
+        changes = []
+
+        def query(self, *_):
+            return self.rows
+
+        def write(self):
+            db = self
+
+            class C:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_):
+                    pass
+
+                def execute(self, *_):
+                    pass
+
+                def executemany(self, _sql, rows):
+                    db.changes += rows
+            return C()
+
+    db = Db()
+    category.regroup(db)
+    assert {r[-1]: r[0] for r in db.changes} == {1: "小游戏", 2: "小游戏", 3: "其他"}

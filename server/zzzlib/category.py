@@ -20,14 +20,14 @@ from .roles import role_of
 CATEGORIES = ("ui", "seq", "atlas", "map", "fx", "model", "light", "other")
 
 # 改了规则就把版本加一，打开素材库时会自动重新分类
-RULES_VERSION = "16"
+RULES_VERSION = "18"
 
 # 按顺序匹配，先命中先算。这些正则也会传给 AnimeStudio（.NET），只用两边通用的写法
 NAME_RULES = [
     ("light", r"^(Lightmap|HeightMap|ReflectionProbe)|SpecularLut|skyoc|CloudMap"),
     ("atlas", r"^(sactx|UISpine)"),
     ("fx", r"^(Eff|VX|FX|VFX)_"),
-    ("seq", r"^(EventIcon|EvenIcon|EventState|EventEState|EventVideo|BigTV|TV_)|_[0-9]+f$"),
+    ("seq", r"^(EventIcon|EvenIcon|EventState|EventEState|EventVideo|BigTV|TV_)|_[0-9]+f$|_size_[0-9]+_[0-9]+_[0-9]+f(?:_|\s)"),
     ("map", r"^Map3D"),
     ("model", r"_HLOD_|_[DNMAHCB]$"),
     ("seq", r"^(Seq|AbyssS2_Relic|VR_|HollowItem|SquareScreen|InterKnotPostSeq|Gen_|InLevel_|MainStreet_"
@@ -95,7 +95,8 @@ TOPIC_RULES = {cat: [(topic, re.compile(rx)) for topic, rx in rules] for cat, ru
         ("空洞电视", r"^(?:EventIcon|EvenIcon|EventState|EventEState|EventVideo|BigTV|TV_|HollowItem|Railroad)"),
         ("藏品", r"^Zenkov_Collection"),
         ("遗物", r"^AbyssS2_Relic"),
-        ("小游戏", r"_size_[0-9]+_[0-9]+_[0-9]+f$|^Bomberman"),
+        ("小游戏", r"_size_[0-9]+_[0-9]+_[0-9]+f(?:_|\s|$)|^Bomberman"
+                   r"|^(?:BOSS_[0-9]+_(?:END|LOOP)|Avatar_[0-9]+_(?:idle|move)|Bullet_Common[0-9]+_Loop|Monster_(?:Boss|Common|Mob)[0-9]+_Loop)$"),
         ("首领", r"^(?:Ex)?(?:Small|Big)Boss"),
         ("抽卡", r"^Gacha_"),
         ("表情", r"^Mach[0-9]|_(?:Pose|Facial)_|emoji"),
@@ -300,11 +301,19 @@ def regroup(db) -> None:
     ):
         cover.update((i, k) for k, ids in groups.items() for i in ids)
     in_models = models.topics(db.path.parent, (r for r in rows if r["category"] == "model"))
+    topics = {}
+    for r in rows:
+        group = cover.get(r["id"])
+        topics[r["id"]] = in_models.get(r["id"]) or topic_of(names[group or r["id"]], r["category"], saved[group or r["id"]])
+    # 小游戏的图常放在一个来源文件里，其中名字认不出的序列帧（BOSS_1_END 这种）也算小游戏
+    games = {r["source_id"] for r in rows if r["category"] == "seq" and topics[r["id"]] == "小游戏"}
     changes = []
     for r in rows:
         group = cover.get(r["id"])
         name = names[group or r["id"]]
-        topic = in_models.get(r["id"]) or topic_of(name, r["category"], saved[group or r["id"]])
+        topic = topics[r["id"]]
+        if topic == "其他" and r["category"] == "seq" and r["source_id"] in games:
+            topic = "小游戏"
         new = (topic, role_of(stem(name)), item_name(stem(name)), group)
         if new != (r["topic"], r["role"], r["title"], r["group_id"]):
             changes.append((*new, r["id"]))

@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 from PIL import Image, ImageChops
 
-VERSION = 3  # 改了识别方法就加一，已经存下的结果会重新识别；api.js 的 cardUrl 也要改
+VERSION = 4  # 改了识别方法就加一，已经存下的结果会重新识别；api.js 的 cardUrl 也要改
 SIZE = 1024  # 在缩小的图上识别就够准了
 RATIOS = (188 / 256, 1)  # 游戏里最常见的格子高宽比
 TV = (256, 188)  # 空洞电视的画面
@@ -89,7 +89,7 @@ def _fits(total: float, size: float) -> bool:
 
 def _from_name(name: str, width: int, height: int) -> Grid | None:
     """小游戏的图在名字里写了每帧大小和帧数，如 companion_80_idle_size_256_256_8f。"""
-    m = re.search(r"_size_(\d+)_(\d+)_(\d+)f(?:\.|$)", name)
+    m = re.search(r"_size_(\d+)_(\d+)_(\d+)f(?:[._\s]|$)", name)
     if not m:
         return None
     fw, fh, count = map(int, m.groups())
