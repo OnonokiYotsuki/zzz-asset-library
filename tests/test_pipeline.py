@@ -1096,7 +1096,7 @@ def test_bangboo_web_and_camp_icons():
     assert category.topic_of("BangbooMicroWebRoleCircle3129.png") == "bangboo/头像"
     assert category.topic_of("BangbooMicroWebRole3129.png") == "bangboo/照片"
     assert category.topic_of("BangbooMicroWebRoleBg02.png") == "misc"
-    assert category.topic_of("IconCampE.S.D.png") == "role/阵营图标"
+    assert category.topic_of("IconCampE.S.D.png") == category.topic_of("SocialCircle_HeadIcon_2013.png") == "role/阵营图标"
 
 
 def test_npc_bubbles():
