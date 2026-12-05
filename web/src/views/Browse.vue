@@ -13,7 +13,15 @@
 
     <section ref="box" class="shelves" @scroll.passive="onScroll">
       <div ref="panel" class="fade" :class="{ old: building }">
-        <nav v-if="groups.length" class="groups" aria-label="分类"><router-link v-for="g in groups" :key="g.id" :to="g.missing ? '/unpack' : link(g)" :class="{ missing: g.missing }" :aria-current="g === group || null" :title="g.missing ? MISSING : g.hint">{{ g.name }}</router-link></nav>
+        <nav v-if="groups.length" class="groups" aria-label="分类">
+          <router-link v-for="g in have(under(''))" :key="g.id" :to="link(g)" :aria-current="g === upper || null" :title="g.hint">{{ g.name }}</router-link>
+          <router-link v-if="lost(under('')).length" class="missing" to="/unpack" :title="unpacked(under(''))">+{{ lost(under('')).length }} 类没解包</router-link>
+        </nav>
+        <nav v-if="kids.length" class="groups kids" aria-label="小类">
+          <router-link :to="link(upper)" :aria-current="group === upper || null">全部</router-link>
+          <router-link v-for="g in have(kids)" :key="g.id" :to="link(g)" :aria-current="g === group || null" :title="g.hint">{{ g.name }}</router-link>
+          <router-link v-if="lost(kids).length" class="missing" to="/unpack" :title="unpacked(kids)">+{{ lost(kids).length }} 类没解包</router-link>
+        </nav>
         <nav v-if="group?.secs.length" class="subs" aria-label="子分类">
           <div class="sec"><router-link :to="link(group)" :aria-current="!topic || null">全部</router-link></div>
           <div v-for="(s, i) in group.secs" :key="i" class="sec">
@@ -91,6 +99,13 @@ const router = useRouter()
 
 // ---- 分类
 const groups = shallowRef([])
+// 第一行是种类；有小类的种类（普通图片）选中后，第二行列出小类。没解包的合成一个按钮
+const under = (parent) => groups.value.filter((g) => (g.parent || '') === parent)
+const have = (list) => list.filter((g) => !g.missing)
+const lost = (list) => list.filter((g) => g.missing)
+const unpacked = (list) => `${lost(list).map((g) => g.name).join('、')}还没解包，点一下去解包`
+const upper = computed(() => (group.value?.parent ? groups.value.find((g) => g.id === group.value.parent) : group.value))
+const kids = computed(() => (upper.value?.kids ? under(upper.value.id) : []))
 const group = shallowRef(null)
 const topic = ref('')
 const versions = ref([])
@@ -135,13 +150,16 @@ async function build(kind, id) {
   const s = await stats(kind)
   let out
   if (kind === 'image') {
-    // 普通图片的小类直接摆出来，少点一层
+    // 普通图片先选种类，再在第二行选小类
     const ui = some(s.topics.ui)
-    out = IMAGE_TOPICS.map((t) => {
+    const kids = IMAGE_TOPICS.map((t) => {
       const mine = ui.filter(([x]) => x.split('/')[0] === t.value)
-      if (!mine.length) return s.missing?.includes(`ui/${t.value}`) && { id: t.value, name: t.label, missing: true }
-      return { id: t.value, name: t.label, hint: t.hint, q: { kind, category: 'ui', topic: t.value }, secs: sections(mine) }
+      if (!mine.length) return s.missing?.includes(`ui/${t.value}`) && { id: t.value, name: t.label, parent: 'ui', missing: true }
+      return { id: t.value, name: t.label, hint: t.hint, parent: 'ui', q: { kind, category: 'ui', topic: t.value }, secs: sections(mine) }
     }).filter(Boolean)
+    const { label, hint } = IMAGE_CATEGORIES[0]
+    out = kids.some((g) => !g.missing) ? [{ id: 'ui', name: label, hint, kids: true, q: { kind, category: 'ui' }, secs: [] }, ...kids]
+      : kids.length ? [{ id: 'ui', name: label, missing: true }] : []
     out.push(...textures(s))
     if (out.every((g) => g.missing)) out = []
   } else {
@@ -186,7 +204,7 @@ async function apply(back) {
     building.value = false
   }
   // 没指定时先看第一个具体的分类，不看“全部”
-  group.value = groups.value.find((x) => x.id === g && !x.missing) || groups.value.find((x) => x.id !== 'all' && !x.missing) || null
+  group.value = groups.value.find((x) => x.id === g && !x.missing) || groups.value.find((x) => x.id !== 'all' && !x.missing && !x.kids) || null
   topic.value = group.value?.id === g ? t : ''
   if (!group.value) return
   const now = JSON.stringify([query(), sort.value])
@@ -350,6 +368,9 @@ onUnmounted(() => { removeEventListener('keydown', onKey); offJob() })
 .groups a:hover { background: rgb(0 0 0 / .12); }
 .groups a[aria-current] { background: #111; color: #fff; }
 .groups .missing { color: rgb(0 0 0 / .38); }
+.kids { gap: 3px; margin-top: -8px; padding-top: 0; }
+.kids a { height: 30px; padding: 0 12px; border-radius: 15px; font-size: 14px; font-weight: 800; line-height: 30px; }
+.kids a[aria-current] { color: var(--lime); }
 .subs .missing { color: #a5a5a5; }
 .subs { display: flex; flex-wrap: wrap; gap: 8px 26px; padding: 14px 30px; background: #fff; }
 .sec { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
@@ -385,6 +406,8 @@ onUnmounted(() => { removeEventListener('keydown', onKey); offJob() })
   .groups, .subs { padding: 10px 16px; }
   .flat .groups { padding-left: 116px; }
   .groups a { height: 32px; padding: 0 11px; font-size: 14px; line-height: 32px; }
+  .kids { padding-top: 0; }
+  .kids a { height: 28px; padding: 0 9px; font-size: 13px; line-height: 28px; }
   .subs { gap: 6px 18px; }
   .subs a { min-width: 28px; height: 28px; padding: 0 8px; line-height: 28px; }
   .body { padding-inline: 16px; }
