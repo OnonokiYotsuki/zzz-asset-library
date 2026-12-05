@@ -123,6 +123,8 @@ class Database:
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_role ON assets(role) WHERE role IS NOT NULL")
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_image_name ON assets(name) WHERE kind='image'")
             c.execute("CREATE INDEX IF NOT EXISTS idx_assets_group ON assets(group_id) WHERE group_id IS NOT NULL")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_assets_audio_title ON assets(title) WHERE kind='audio' AND title IS NOT NULL")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_assets_lang ON assets(kind, removed, lang, category, topic)")
         category.rebuild(self)
         videos.update(self)
         voices.rebuild(self)

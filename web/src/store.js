@@ -9,6 +9,10 @@ export const { message: msg } = createDiscreteApi(['message'], { configProviderP
 export const merge = ref(localStorage.getItem('zzz.merge') !== '0')
 watch(merge, (v) => localStorage.setItem('zzz.merge', v ? '1' : '0'))
 export const sort = ref('folder')
+// 语音只看一种语言，同一句的其他语言在每行后面切换；空字符串是全部语言都列出来
+export const LANGS = [['chinese(prc)', '中', '中文'], ['english(en)', '英', '英语'], ['japanese(jp)', '日', '日语'], ['korean(kr)', '韩', '韩语']]
+export const voiceLang = ref(localStorage.getItem('zzz.voiceLang') ?? LANGS[0][0])
+watch(voiceLang, (v) => localStorage.setItem('zzz.voiceLang', v))
 
 // ---- 角色和标签
 export const roles = ref([])

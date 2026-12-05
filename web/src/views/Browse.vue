@@ -41,6 +41,10 @@
               <button class="plain" title="上一个子分类（←）" aria-label="上一个子分类" @click="turn(-1)"><ico i="left" :s="16" /></button>
               <button class="plain" title="下一个子分类（→）" aria-label="下一个子分类" @click="turn(1)"><ico i="right" :s="16" /></button>
             </template>
+            <div v-if="group.q.kind === 'audio'" class="langs" role="group" aria-label="语音语言">
+              <button v-for="[v, s, n] in LANGS" :key="v" class="plain" :aria-pressed="voiceLang === v" :title="`只看${n}语音`" @click="voiceLang = v">{{ s }}</button>
+              <button class="plain" :aria-pressed="!voiceLang" title="各种语言都列出来" @click="voiceLang = ''">全部</button>
+            </div>
             <button class="plain" :aria-pressed="!!route.query.fav" title="只看收藏" aria-label="只看收藏" @click="setQuery({ fav: route.query.fav ? undefined : 1 })"><ico i="star" :s="16" /></button>
             <button class="plain" title="搜索、排序、标签、版本和目录" aria-label="筛选" @click="filtering = true"><ico i="filter" :s="16" /><span class="wide">筛选</span></button>
             <button class="plain" :disabled="!total || pickingAll" @click="pickAll">全选</button>
@@ -70,7 +74,7 @@
       </div>
     </section>
 
-    <filter-panel v-if="group" v-model:show="filtering" :scope="{ ...group.q, topic: topic || group.q.topic }" :versions="versions" :heading="heading" @set="setQuery" />
+    <filter-panel v-if="group" v-model:show="filtering" :scope="{ ...group.q, topic: topic || group.q.topic, lang: group.q.kind === 'audio' ? voiceLang : '' }" :versions="versions" :heading="heading" @set="setQuery" />
   </div>
 </template>
 
@@ -79,7 +83,7 @@ import { computed, inject, nextTick, onActivated, onDeactivated, onMounted, onUn
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { NPagination, NSpin } from 'naive-ui'
 import { api, fileUrl, IMAGE_CATEGORIES, IMAGE_TOPICS, num } from '../api'
-import { merge, msg, openView, pickMany, portraits, roleOf, roles, sort, tags, touched, view } from '../store'
+import { LANGS, merge, msg, openView, pickMany, portraits, roleOf, roles, sort, tags, touched, view, voiceLang } from '../store'
 import { sections } from '../topics'
 import { Cut, Ico } from '../ui'
 import FilterPanel from '../components/FilterPanel.vue'
@@ -131,7 +135,7 @@ const heading = computed(() => {
 })
 
 async function build(kind, id) {
-  const stats = (k) => api.get('/api/stats', { kind: k, merge: merge.value, role: id })
+  const stats = (k) => api.get('/api/stats', { kind: k, merge: merge.value, role: id, lang: k === 'audio' && voiceLang.value })
   const some = (counts) => Object.entries(counts || {}).filter(([, n]) => n > 0)
   const make = (s, k, c, name, hint) => ({ id: c, name, hint, q: { kind: k, category: c, role: id }, secs: sections(some(s.topics[c])) })
   // 没解包的小类排在后面，数量是 0；整类都没有的只留一个灰色按钮
@@ -181,7 +185,7 @@ async function apply(back) {
   const { kind = '', role: id = '', group: g, topic: t = '' } = route.params
   if (!active || (!kind && !id)) return
   const mine = ++ticket
-  const key = [kind, id, merge.value].join()
+  const key = [kind, id, merge.value, voiceLang.value].join()
   if (built !== key) {
     const same = built.startsWith([kind, id, ''].join())
     building.value = true
@@ -219,6 +223,7 @@ function query() {
   return {
     ...group.value.q, ...(topic.value && { topic: topic.value }),
     q, folder, tag, fav, new_in: added, updated_in: updated, removed, merge: group.value.q.kind === 'image' && merge.value,
+    lang: group.value.q.kind === 'audio' && voiceLang.value,
   }
 }
 const setQuery = (change) => router.push({ query: { ...route.query, page: undefined, ...change } })
@@ -230,8 +235,8 @@ const chips = computed(() => {
   ].filter((c) => c[1]).map(([key, label]) => ({ key, label }))
 })
 // 换了排序或合并方式，从第一页看起
-watch([merge, sort], () => { if (active && route.query.page) router.replace(atPage(1)) })
-watch(() => [route.fullPath, merge.value, sort.value], () => apply())
+watch([merge, sort, voiceLang], () => { if (active && route.query.page) router.replace(atPage(1)) })
+watch(() => [route.fullPath, merge.value, sort.value, voiceLang.value], () => apply())
 
 // ---- 列表
 const items = ref([])
@@ -386,6 +391,8 @@ onUnmounted(() => { removeEventListener('keydown', onKey); offJob() })
 .bar h2 { font-size: 24px; line-height: 1.3; }
 .bar > b { font: 24px/1 var(--num); color: #6b6b6b; }
 .bar > div { flex: none; display: flex; gap: 7px; margin-left: auto; }
+.langs { display: flex; gap: 2px; margin-right: 6px; padding: 3px; border-radius: 21px; background: #e6e6e6; }
+.langs .plain { min-width: 36px; height: 30px; padding: 0 9px; justify-content: center; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .chips button { display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 2px 12px; border-radius: 15px; background: #111; color: var(--lime); font-weight: 700; text-align: left; overflow-wrap: anywhere; }
 .chips button:hover { background: #444; }

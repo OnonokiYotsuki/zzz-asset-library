@@ -10,7 +10,7 @@
       </div>
       <n-checkbox :checked="!!route.query.removed" @update:checked="(v) => emit('set', { removed: v ? 1 : undefined })">只看游戏里已移除的</n-checkbox>
       <n-checkbox v-if="scope.kind === 'image'" v-model:checked="merge" title="同一张图的不同版本、同一个 3D 模型的贴图只显示一张，点开可以看全部">合并同图</n-checkbox>
-      <folder-tree v-if="show" class="tree" :kind="scope.kind" :category="scope.category" :topic="scope.topic" :role="scope.role" :model-value="route.query.folder || ''" @update:model-value="(v) => emit('set', { folder: v || undefined })" />
+      <folder-tree v-if="show" class="tree" :kind="scope.kind" :category="scope.category" :topic="scope.topic" :role="scope.role" :lang="scope.lang" :model-value="route.query.folder || ''" @update:model-value="(v) => emit('set', { folder: v || undefined })" />
     </n-drawer-content>
   </n-drawer>
   <tag-manager v-model:show="managing" :tags="tags" @changed="loadTags(); touched++" />

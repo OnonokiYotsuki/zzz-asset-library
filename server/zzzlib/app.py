@@ -224,6 +224,25 @@ def _tags_for(db, ids: list[int]) -> dict[int, list[dict]]:
     return out
 
 
+LANG_WHERE = " AND lang IN (?, 'sfx')"  # 只看一种语言的语音，音效不分语言
+LANG_ORDER = ("chinese(prc)", "english(en)", "japanese(jp)", "korean(kr)")
+
+
+def _langs_for(db, titles: list[str]) -> dict[str, dict[str, int]]:
+    """同一句台词各种语言的版本：{台词名: {语言: id}}。台词名在每种语言里都是唯一的。"""
+    out: dict = {}
+    for i in range(0, len(titles), 500):
+        chunk = titles[i:i + 500]
+        for r in db.query(
+            f"SELECT id, lang, title FROM assets WHERE kind='audio' AND removed=0 AND title IS NOT NULL"
+            f" AND title IN ({','.join('?' * len(chunk))})",
+            chunk,
+        ):
+            out.setdefault(r["title"], {})[r["lang"]] = r["id"]
+    rank = {l: n for n, l in enumerate(LANG_ORDER)}
+    return {t: dict(sorted(v.items(), key=lambda x: rank.get(x[0], 99))) for t, v in out.items()}
+
+
 ASSET_FIELDS = (
     "id, kind, name, folder, ext, file, wem_id, bank_id, lang, size, width, height,"
     " first_version, updated_version, removed, favorite, note, source_id, duration, category, topic, group_id, frames, role, title, speaker, text"
@@ -246,9 +265,12 @@ def _asset_dict(row) -> dict:
     return a
 
 
-def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category="", topic="", merge=False, role=""):
+def _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category="", topic="", merge=False, role="", lang=""):
     where, params = ["kind=?"], [kind]
     where.append("removed=1" if removed else "removed=0")
+    if kind == "audio" and lang:
+        where.append(LANG_WHERE[5:])
+        params.append(lang)
     if category:
         where.append("category=?")
         params.append(category)
@@ -323,13 +345,14 @@ def list_assets(
     category: str = "",
     topic: str = "",
     role: str = "",
+    lang: str = "",
     merge: bool = False,
     sort: str = "folder",
     offset: int = 0,
     limit: int = Query(100, le=500),
 ):
     db = DB()
-    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge, role)
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge, role, lang)
     total = db.one(f"SELECT COUNT(*) n FROM assets WHERE {where}", params)["n"]
     rows = db.query(
         f"SELECT {ASSET_FIELDS} FROM assets WHERE {where} ORDER BY {_order(kind, sort, topic, role)} LIMIT ? OFFSET ?",
@@ -346,8 +369,11 @@ def list_assets(
             groups,
         )
     }
+    langs = _langs_for(db, [i["title"] for i in items if i["kind"] == "audio" and i["title"]])
     for i in items:
         i["tags"] = tags[i["id"]]
+        if i["kind"] == "audio" and i["title"]:
+            i["langs"] = langs.get(i["title"], {})
         i["sizes"] = sizes.get(i["group_id"], 1)  # 有几种大小
         model = models.owner(s.library_path, i) if merge else None
         if model:
@@ -369,16 +395,17 @@ def list_asset_ids(
     category: str = "",
     topic: str = "",
     role: str = "",
+    lang: str = "",
     merge: bool = False,
 ):
     """当前筛选条件下的全部 id，用于“全选”。"""
-    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge, role)
+    where, params = _filters(kind, q, folder, tag, fav, new_in, updated_in, removed, category, topic, merge, role, lang)
     return [r["id"] for r in DB().query(f"SELECT id FROM assets WHERE {where} LIMIT 200000", params)]
 
 
 @app.get("/api/folders")
-def folders(kind: str = "image", category: str = "", topic: str = "", role: str = ""):
-    where, params = _filters(kind, "", "", None, False, "", "", False, category, topic, role=role)
+def folders(kind: str = "image", category: str = "", topic: str = "", role: str = "", lang: str = ""):
+    where, params = _filters(kind, "", "", None, False, "", "", False, category, topic, role=role, lang=lang)
     rows = DB().query(f"SELECT folder, COUNT(*) n FROM assets WHERE {where} GROUP BY folder", params)
     return [{"path": r["folder"], "count": r["n"]} for r in rows]
 
@@ -389,7 +416,7 @@ def _topic_rank(topic: str) -> int:
 
 
 @app.get("/api/stats")
-def stats(kind: str = "image", merge: bool = False, role: str = ""):
+def stats(kind: str = "image", merge: bool = False, role: str = "", lang: str = ""):
     db = DB()
     counts = {r["kind"]: r["n"] for r in db.query("SELECT kind, COUNT(*) n FROM assets WHERE removed=0 GROUP BY kind")}
     baseline = db.one("SELECT value FROM meta WHERE key='baseline_version'")
@@ -405,8 +432,9 @@ def stats(kind: str = "image", merge: bool = False, role: str = ""):
     for r in db.query(
         f"SELECT category, topic, {'SUM(COALESCE(group_id=id, 1))' if merge else 'COUNT(*)'} n"
         f" FROM assets WHERE kind=? AND removed=0 AND category IS NOT NULL{' AND role=?' if role else ''}"
+        f"{LANG_WHERE if kind == 'audio' and lang else ''}"
         " GROUP BY category, topic",
-        (kind, role) if role else (kind,),
+        (kind, *([role] if role else []), *([lang] if kind == "audio" and lang else [])),
     ):
         categories[r["category"]] = categories.get(r["category"], 0) + r["n"]
         if r["topic"]:

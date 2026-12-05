@@ -18,7 +18,7 @@ import { h, ref, watch } from 'vue'
 import { NInput, NTree } from 'naive-ui'
 import { api } from '../api'
 
-const props = defineProps({ kind: String, category: String, topic: String, role: String, modelValue: String, reloadKey: Number })
+const props = defineProps({ kind: String, category: String, topic: String, role: String, lang: String, modelValue: String, reloadKey: Number })
 const emit = defineEmits(['update:modelValue'])
 const treeData = ref([])
 const expanded = ref([])
@@ -56,7 +56,7 @@ function build(rows) {
 
 async function load() {
   try {
-    const rows = await api.get('/api/folders', { kind: props.kind, category: props.category, topic: props.topic, role: props.role })
+    const rows = await api.get('/api/folders', { kind: props.kind, category: props.category, topic: props.topic, role: props.role, lang: props.lang })
     treeData.value = build(rows)
     if (treeData.value.length === 1) expanded.value = [treeData.value[0].key]
   } catch {
@@ -75,7 +75,7 @@ function renderLabel({ option }) {
   ])
 }
 
-watch(() => [props.kind, props.category, props.topic, props.role, props.reloadKey], load, { immediate: true })
+watch(() => [props.kind, props.category, props.topic, props.role, props.lang, props.reloadKey], load, { immediate: true })
 </script>
 
 <style scoped>
