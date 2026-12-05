@@ -757,6 +757,23 @@ def test_mindscape_groups():
     assert list(groups) == [3] and sorted(groups[3]) == [1, 2, 3, 4]
 
 
+def test_weapon_gacha_groups():
+    """音擎抽卡用的 _GaCha 小图和音擎图是同一张，跨来源文件合并；抽卡大图 GachaEF 不合并。"""
+    from zzzlib.category import find_groups
+
+    def row(i, name, source, w, folder="x/Sprite/1"):
+        return {"id": i, "name": name, "folder": folder, "source_id": source, "width": w, "height": w}
+
+    rows = [
+        row(1, "Weapon_S_1191.png", 1, 373), row(2, "Weapon_S_1191.png", 1, 400, "x/Texture2D/1"),
+        row(3, "Weapon_S_1191Big.png", 2, 203), row(4, "Weapon_S_1191_GaCha.png", 3, 115),
+        row(5, "Weapon_S_1191_GaCha.png", 3, 120, "x/Texture2D/3"), row(6, "Weapon_S_1191_GachaEF.png", 4, 940),
+        row(7, "Weapon_S_1211.png", 1, 383), row(8, "Weapon_S_1211Smal.png", 5, 77),  # 游戏里拼错的 Small
+    ]
+    groups = find_groups(rows)
+    assert list(groups) == [1, 7] and sorted(groups[1]) == [1, 2, 3, 4, 5] and sorted(groups[7]) == [7, 8]
+
+
 def test_merge_versions(env, monkeypatch):
     """同一张图的不同版本合成一张；重新解包后重算；旧素材库自动归类。"""
     tmp, settings = env
