@@ -116,9 +116,10 @@ onUnmounted(() => { gone = true; cancelAnimationFrame(raf) })
 
 <style scoped>
 .player { display: flex; flex-direction: column; }
-.stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.stage canvas { width: 100%; height: 100%; object-fit: contain; cursor: pointer; }
-.stage img { max-width: 100%; max-height: 100%; }
+/* 画面铺满剩下的空间；不能让画布按自己的比例撑高，不然播放条会被挤出去 */
+.stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.stage canvas, .stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.stage canvas { cursor: pointer; }
 .small { font-size: 12px; line-height: 1.6; }
 .bar { display: flex; align-items: center; gap: 8px; width: min(100%, 560px); margin: 8px auto 0; padding: 6px 12px; border-radius: 22px; background: #fff; color: #111; white-space: nowrap; }
 .count { white-space: nowrap; font-variant-numeric: tabular-nums; }
